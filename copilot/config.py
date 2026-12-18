@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import sys
+from typing import Any
 
 from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
@@ -95,11 +96,25 @@ def get_model() -> BaseChatModel:
         )
 
 
+def _reply_text(reply: Any) -> str:
+    """Plain text from a model reply, also when Gemini returns content blocks."""
+    content = getattr(reply, "content", reply)
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            block.get("text", "")
+            for block in content
+            if isinstance(block, dict) and block.get("type") in (None, "text")
+        ]
+        return "".join(parts).strip()
+    return str(content).strip()
+
+
 if __name__ == "__main__":
     # S5: one real call to the model. The only check that needs the API key.
     _model = get_model()
     _today = store_today()
     _reply = _model.invoke([("human", "Reply with exactly: QuickBasket ready")])
-    _text = _reply.content if hasattr(_reply, "content") else str(_reply)
     print(f"Store today: {_today}")
-    print(f"Model reply: {_text}")
+    print(f"Model reply: {_reply_text(_reply)}")

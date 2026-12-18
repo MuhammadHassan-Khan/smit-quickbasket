@@ -49,7 +49,15 @@ def test_S7b_fake_model_works_inside_an_agent_that_calls_one_tool() -> None:
 
 
 def test_S7c_settings_are_read_from_the_environment(monkeypatch) -> None:
-    """STORE_TODAY and the other settings come from the environment, not from code."""
+    """STORE_TODAY and the other settings come from the environment, not from code.
+
+    load_dotenv is switched off here so the test reads only the process
+    environment: tests must never depend on a real .env file.
+    """
+    import copilot.config as config
+
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)
+
     monkeypatch.setenv("STORE_TODAY", "2026-01-02")
     assert store_today() == "2026-01-02"
 
