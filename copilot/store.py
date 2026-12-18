@@ -306,3 +306,112 @@ class Store:
             "amount": amount,
             "message": f"Eligible: Rs {amount} for this item line (the delivery fee is not refunded).",
         }
+
+    # --- R13, R14: paying a refund -------------------------------------------
+    def issue_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
+        """Pay a refund for one item line. Every rule is checked again first (R14).
+
+        We never trust the AI alone: this method runs the full eligibility check
+        (R7 to R13) before any money moves, whatever the model said.
+
+        Args:
+            order_id: the order, in any form.
+            sku: the item line, in any case.
+            reason: one of the six refund reasons.
+
+        Returns:
+            {"ok": True, "refund_id": "RF-0001", "amount": int} on success, or
+            {"ok": False, "error": str} when a rule refuses it. A refused attempt
+            uses no refund number (R14).
+        """
+        check = self.check_refund(order_id, sku, reason)
+        if not check["eligible"]:
+            return {"ok": False, "error": check["message"]}
+
+        key = normalize_order_id(order_id)
+        assert key is not None  # check_refund already found the order
+        sku_up = str(sku).upper()
+
+        # R13: each item line can be refunded only once.
+        if any(r["order_id"] == key and r["sku"].upper() == sku_up for r in self._refunds):
+            return {
+                "ok": False,
+                "error": f"Item {sku_up} in order {key} has already been refunded.",
+            }
+
+        # R14: the number is used only after every rule has passed.
+        self._refund_seq += 1
+        refund = {
+            "refund_id": f"RF-{self._refund_seq:04d}",
+            "order_id": key,
+            "sku": sku_up,
+            "reason": _normalize_reason(reason),
+            "amount": check["amount"],
+        }
+        self._refunds.append(refund)
+        return {"ok": True, "refund_id": refund["refund_id"], "amount": refund["amount"]}
+
+    def list_refunds(self) -> list[dict[str, Any]]:
+        """Every refund this store has paid, in order (R17, R18)."""
+        return [dict(refund) for refund in self._refunds]
+
+    # --- R15 to R17: tickets ---------------------------------------------------
+    def create_ticket(
+        self,
+        summary: str,
+        category: str,
+        priority: str,
+        order_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Create a ticket for the staff, when the copilot cannot solve a problem.
+
+        Args:
+            summary: 1 to 200 characters describing the problem.
+            category: one of the six categories (R16).
+            priority: low, normal, high or urgent (R16).
+            order_id: optional; if given, the order must exist (R15).
+
+        Returns:
+            {"ok": True, "ticket_id": "T-0001"} or {"ok": False, "error": str}.
+        """
+        text = str(summary or "").strip()
+        if not (_SUMMARY_MIN <= len(text) <= _SUMMARY_MAX):
+            return {
+                "ok": False,
+                "error": f"A ticket needs a summary of 1 to {_SUMMARY_MAX} characters.",
+            }
+
+        if category not in _TICKET_CATEGORIES:
+            return {
+                "ok": False,
+                "error": f"Unknown category {category!r}. Use one of: "
+                + ", ".join(sorted(_TICKET_CATEGORIES)),
+            }
+
+        if priority not in _TICKET_PRIORITIES:
+            return {
+                "ok": False,
+                "error": f"Unknown priority {priority!r}. Use one of: "
+                + ", ".join(sorted(_TICKET_PRIORITIES)),
+            }
+
+        clean_order_id: str | None = None
+        if order_id:
+            clean_order_id = normalize_order_id(order_id)
+            if clean_order_id is None or clean_order_id not in self._orders:
+                return {"ok": False, "error": f"I could not find order {order_id!r}."}
+
+        self._ticket_seq += 1
+        ticket = {
+            "ticket_id": f"T-{self._ticket_seq:04d}",
+            "summary": text,
+            "category": category,
+            "priority": priority,
+            "order_id": clean_order_id,
+        }
+        self._tickets.append(ticket)
+        return {"ok": True, "ticket_id": ticket["ticket_id"]}
+
+    def list_tickets(self) -> list[dict[str, Any]]:
+        """Every ticket this store has created, in order (R17, R18)."""
+        return [dict(ticket) for ticket in self._tickets]
