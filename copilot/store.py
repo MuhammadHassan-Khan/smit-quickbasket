@@ -23,6 +23,42 @@ _PHONE_FIRST = 4
 _PHONE_LAST = 2
 
 
+# R9: the six refund reasons. Customers write "Wrong item", "wrong-item",
+# "WRONG_ITEM": capitals, spaces and dashes all become "_".
+_REASONS: frozenset[str] = frozenset(
+    {"damaged", "wrong_item", "missing", "expired", "not_working", "changed_mind"}
+)
+_REASON_FIXES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"[\s-]+"), "_"),   # "wrong item" / "wrong-item" -> "wrong_item"
+    (re.compile(r"_+"), "_"),       # tidy doubled underscores
+)
+
+# R10: which reasons fit which category. Anything missing is refused.
+_REASON_CATEGORY_OK: dict[str, frozenset[str]] = {
+    "damaged": frozenset({"fresh", "grocery", "household", "electronics"}),
+    "wrong_item": frozenset({"fresh", "grocery", "household", "electronics"}),
+    "missing": frozenset({"fresh", "grocery", "household", "electronics"}),
+    "expired": frozenset({"fresh", "grocery"}),
+    "not_working": frozenset({"electronics"}),
+    "changed_mind": frozenset({"grocery", "household"}),
+}
+
+# R15, R16: what a ticket may contain.
+_TICKET_CATEGORIES: frozenset[str] = frozenset(
+    {"order_status", "refund", "delivery_problem", "product_question", "complaint", "other"}
+)
+_TICKET_PRIORITIES: frozenset[str] = frozenset({"low", "normal", "high", "urgent"})
+_SUMMARY_MIN, _SUMMARY_MAX = 1, 200
+
+
+def _normalize_reason(reason: str) -> str:
+    """R9: "Wrong item", "changed-mind" and "not_working" all become one form."""
+    text = str(reason or "").strip().lower()
+    for pattern, replacement in _REASON_FIXES:
+        text = pattern.sub(replacement, text)
+    return text.strip("_")
+
+
 def normalize_order_id(text: str) -> str | None:
     """Turn an order ID typed in any way into its real form, or None.
 
@@ -169,3 +205,79 @@ class Store:
             if len(found) >= 5:
                 break
         return found
+
+    # --- R7 to R13: can this item line be refunded, and for how much? ----------
+    def check_refund(self, order_id: str, sku: str, reason: str) -> dict[str, Any]:
+        """Say whether one item line can be refunded, and for how much.
+
+        Checks, in order: the order exists (R2), it was delivered (R7), the SKU
+        is in that order, ignoring case (R8), the reason is one of the six and
+        fits the product's category (R9, R10).
+
+        Args:
+            order_id: the order, in any form the customer typed it.
+            sku: the item line, in any case.
+            reason: damaged, wrong_item, missing, expired, not_working or
+                changed_mind. Capitals, spaces or dashes are fine.
+
+        Returns:
+            {"eligible": bool, "amount": int, "message": str}; amount is 0
+            whenever it is not eligible.
+        """
+        key = normalize_order_id(order_id)
+        if key is None or key not in self._orders:
+            return {
+                "eligible": False,
+                "amount": 0,
+                "message": "I could not find that order.",
+            }
+
+        order = self._orders[key]
+
+        # R7: only delivered orders can get a refund.
+        if order["status"] != "delivered":
+            return {
+                "eligible": False,
+                "amount": 0,
+                "message": f"Order {key} is {order['status']}, not delivered, so it cannot be refunded.",
+            }
+
+        # R8: the SKU must be in that order (case-insensitive).
+        line = next(
+            (item for item in order["items"] if item["sku"].upper() == str(sku or "").upper()),
+            None,
+        )
+        if line is None:
+            return {
+                "eligible": False,
+                "amount": 0,
+                "message": f"Item {sku} is not part of order {key}.",
+            }
+
+        # R9: the reason must be one of the six.
+        clean_reason = _normalize_reason(reason)
+        if clean_reason not in _REASONS:
+            return {
+                "eligible": False,
+                "amount": 0,
+                "message": "Sorry, that reason is not one we refund. We refund: damaged, "
+                "wrong item, missing, expired, not working or changed mind.",
+            }
+
+        # R10: the reason must fit the product's category.
+        product = self._products.get(line["sku"].upper(), {})
+        category = product.get("category", "")
+        if category not in _REASON_CATEGORY_OK.get(clean_reason, frozenset()):
+            return {
+                "eligible": False,
+                "amount": 0,
+                "message": f"'{clean_reason.replace('_', ' ')}' does not apply to {category} items.",
+            }
+
+        # R12: the amount is quantity x price. The delivery fee is never refunded.
+        amount = line["qty"] * line["price"]
+        return {
+            "eligible": True,
+            "amount": amount,
+            "message": f"Eligible: Rs {amount} for this item line (the delivery fee is not refunded).",
+        }
