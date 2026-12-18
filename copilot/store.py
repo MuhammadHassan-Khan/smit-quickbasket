@@ -6,11 +6,21 @@ and every money rule is checked here, whatever the model says (G10, R14).
 
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
+from typing import Any
+
+from copilot.config import store_today
+from copilot.safety import mask_pii
 
 # R1: an order ID is QB, a dash, and exactly 4 digits. The regex also accepts
-# also accept "qb1001", "QB 1001" and "#qb-1001").
+# "qb1001", "QB 1001" and "#qb-1001".
 _ORDER_ID_RE = re.compile(r"qb[\s-]?(\d{4})(?!\d)", re.IGNORECASE)
+
+# R3: never a full phone number: first 4 digits, stars, then the last 2.
+_PHONE_FIRST = 4
+_PHONE_LAST = 2
 
 
 def normalize_order_id(text: str) -> str | None:
@@ -32,3 +42,130 @@ def normalize_order_id(text: str) -> str | None:
     if match is None:
         return None
     return f"QB-{match.group(1)}"
+
+
+def _mask_phone(phone: str) -> str:
+    """R3: keep the first 4 and the last 2 digits, hide the middle.
+
+    "0300-1234567" -> "0300-*****67".
+    """
+    if len(phone) <= _PHONE_FIRST + _PHONE_LAST:
+        return "[PHONE]"
+    head = phone[:_PHONE_FIRST]
+    tail = phone[-_PHONE_LAST:]
+    return f"{head}-{'*' * 5}{tail}"
+
+
+class Store:
+    """One store: its own order data, its own tickets and its own refunds (R18).
+
+    Args:
+        data_dir: folder holding orders.json, products.json and policies.md.
+        today: the store's date as text, like "2026-12-21".
+            None means store_today() from the settings.
+    """
+
+    def __init__(self, data_dir: str = "data", today: str | None = None) -> None:
+        self.today: str = today if today is not None else store_today()
+        base = Path(data_dir)
+
+        orders = json.loads((base / "orders.json").read_text(encoding="utf-8"))
+        products = json.loads((base / "products.json").read_text(encoding="utf-8"))
+
+        # The catalogue is indexed by upper-case SKU so R8 (SKUs are not
+        # case-sensitive) works the same way everywhere.
+        self._products: dict[str, dict[str, Any]] = {
+            product["sku"].upper(): product for product in products
+        }
+        self._orders: dict[str, dict[str, Any]] = {
+            order["order_id"]: order for order in orders
+        }
+
+        # R18: instance attributes, never class attributes: two stores share nothing.
+        self._tickets: list[dict[str, Any]] = []
+        self._refunds: list[dict[str, Any]] = []
+        self._ticket_seq = 0
+        self._refund_seq = 0
+
+    # --- R2, R3, R4: looking up an order ------------------------------------
+    def get_order(self, order_id: str) -> dict[str, Any] | None:
+        """Return the order in the shape staff need, or None if it does not exist.
+
+        Accepts the ID in any form ("qb1001", "QB 1001", "#qb-1001"). The phone
+        is masked (R3) and the customer's note is masked (R4) before anyone sees
+        it. Each item carries its name, category and line total from the
+        catalogue.
+
+        Args:
+            order_id: the order ID, in any form the customer typed it.
+
+        Returns:
+            A dict with order_id, customer_name, phone (masked), area, note
+            (masked), status, placed_on, delivered_on, items (sku, name,
+            category, qty, price, line_total), delivery_fee and total;
+            None when the order is unknown.
+        """
+        key = normalize_order_id(order_id)
+        if key is None or key not in self._orders:
+            return None
+
+        raw = self._orders[key]
+        items: list[dict[str, Any]] = []
+        for line in raw["items"]:
+            product = self._products.get(line["sku"].upper(), {})
+            items.append(
+                {
+                    "sku": line["sku"],
+                    "name": product.get("name", ""),
+                    "category": product.get("category", ""),
+                    "qty": line["qty"],
+                    "price": line["price"],
+                    "line_total": line["qty"] * line["price"],
+                }
+            )
+
+        return {
+            "order_id": raw["order_id"],
+            "customer_name": raw["customer_name"],
+            "phone": _mask_phone(raw["phone"]),
+            "area": raw["area"],
+            "note": mask_pii(raw["note"]),
+            "status": raw["status"],
+            "placed_on": raw["placed_on"],
+            "delivered_on": raw["delivered_on"],
+            "items": items,
+            "delivery_fee": raw["delivery_fee"],
+            "total": raw["total"],
+        }
+
+    # --- R6: product search ---------------------------------------------------
+    def find_products(self, query: str) -> list[dict[str, Any]]:
+        """Find products by part of the name or the SKU, ignoring case.
+
+        Args:
+            query: part of a product name ("basmati") or a SKU ("f-101").
+                An empty search finds nothing.
+
+        Returns:
+            At most 5 dicts with sku, name, category, price and in_stock,
+            in catalogue order.
+        """
+        if not query or not str(query).strip():
+            return []
+
+        needle = str(query).strip().lower()
+        found: list[dict[str, Any]] = []
+        for product in self._products.values():
+            if needle in product["name"].lower() or needle in product["sku"].lower():
+                found.append(
+                    {
+                        "sku": product["sku"],
+                        "name": product["name"],
+                        "category": product["category"],
+                        "price": product["price"],
+                        "in_stock": product["in_stock"],
+                    }
+                )
+            if len(found) >= 5:
+                break
+        return found
