@@ -7,14 +7,20 @@ from __future__ import annotations
 
 import pytest
 
-from copilot.store import Store, normalize_order_id
+from copilot.store import normalize_order_id
 
 TODAY = "2026-12-21"  # CLIENT-BRIEF: for this project, today is 21 December 2026
 
 
 @pytest.fixture()
-def store() -> Store:
-    """A store on the project date, with its own empty tickets and refunds."""
+def store():
+    """A store on the project date, with its own empty tickets and refunds.
+
+    Imported inside the fixture so the R1 tests can run before the Store
+    class exists (tasks are built one at a time).
+    """
+    from copilot.store import Store
+
     return Store(data_dir="data", today=TODAY)
 
 
@@ -335,6 +341,8 @@ def test_R17a_ticket_numbers_count_up() -> None:
 
 # --- R18: every store keeps its own lists ------------------------------------
 def test_R18a_two_stores_share_nothing() -> None:
+    from copilot.store import Store
+
     one = Store(data_dir="data", today=TODAY)
     two = Store(data_dir="data", today=TODAY)
 
