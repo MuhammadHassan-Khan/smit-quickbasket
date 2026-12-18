@@ -16,6 +16,7 @@ def mask_pii():
 def test_R5a_phone_label(mask_pii) -> None:
     assert mask_pii("Call 0300-1234567") == "Call [PHONE]"
     assert mask_pii("03001234567") == "[PHONE]"
+    assert mask_pii("0300 123 4567") == "[PHONE]"  # spaces between groups are fine (R5)
 
 
 def test_R5b_phone_formats_plus92(mask_pii) -> None:
