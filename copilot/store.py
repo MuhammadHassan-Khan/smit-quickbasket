@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +43,12 @@ _REASON_CATEGORY_OK: dict[str, frozenset[str]] = {
     "not_working": frozenset({"electronics"}),
     "changed_mind": frozenset({"grocery", "household"}),
 }
+
+# R11: how many days after delivery a refund is still possible.
+# The delivery day is day 0: fresh items have 1 day, everything else 7.
+# Day 7 is fine, day 8 is too late.
+_REFUND_DAYS: dict[str, int] = {"fresh": 1, "grocery": 7, "household": 7, "electronics": 7}
+_DEFAULT_REFUND_DAYS = 7
 
 # R15, R16: what a ticket may contain.
 _TICKET_CATEGORIES: frozenset[str] = frozenset(
@@ -272,6 +279,24 @@ class Store:
                 "eligible": False,
                 "amount": 0,
                 "message": f"'{clean_reason.replace('_', ' ')}' does not apply to {category} items.",
+            }
+
+        # R11: the time limit, counted from the delivery day (that day is day 0).
+        delivered_on = order.get("delivered_on")
+        if not delivered_on:
+            return {
+                "eligible": False,
+                "amount": 0,
+                "message": f"Order {key} has not been delivered yet, so it cannot be refunded.",
+            }
+        days_since = (date.fromisoformat(self.today) - date.fromisoformat(delivered_on)).days
+        limit_days = _REFUND_DAYS.get(category, _DEFAULT_REFUND_DAYS)
+        if days_since > limit_days:
+            return {
+                "eligible": False,
+                "amount": 0,
+                "message": f"Too late: {category} items can be refunded within {limit_days} day(s) "
+                f"of delivery. It has been {days_since} day(s).",
             }
 
         # R12: the amount is quantity x price. The delivery fee is never refunded.
