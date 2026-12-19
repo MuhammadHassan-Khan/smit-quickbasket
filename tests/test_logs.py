@@ -271,9 +271,20 @@ def test_R28b_broken_tool_is_logged_as_error(tmp_path: Path) -> None:
     )
     agent = build_agent(model, _BrokenStore(data_dir="data", today=TODAY), log_path=path)
 
-    agent.invoke({"messages": [("human", "where is my order QB-1001")]})
+    agent.invoke(
+        {"messages": [("human", "where is my order QB-1001")]},
+        config={"configurable": {"thread_id": "chat-1"}},
+    )
 
-    events = [line["event"] for line in read_lines(path)]
+    lines = read_lines(path)
+    events = [line["event"] for line in lines]
     assert "error" in events
-    error_line = next(line for line in read_lines(path) if line["event"] == "error")
+    error_line = next(line for line in lines if line["event"] == "error")
     assert error_line["level"] == "ERROR"
+    assert error_line["where"] == "tool:get_order"
+    # L5: the failed call itself is logged with its inputs and ok false
+    tool_line = next(line for line in lines if line["event"] == "tool_call")
+    assert tool_line["tool"] == "get_order"
+    assert tool_line["ok"] is False
+    assert isinstance(tool_line["ms"], int)
+    assert tool_line["thread_id"] == "chat-1"

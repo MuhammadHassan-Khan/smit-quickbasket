@@ -1,0 +1,262 @@
+"""The support chat agent: five tools, the instructions, one chat per thread.
+
+Rules covered here: R24 (exactly five tools), R25 (the instructions), R26
+(memory per chat, through the checkpointer), R28 (a broken tool never crashes
+the chat) and R29 (the model is always the one passed in, never built here).
+Every tool call is written to the log with its inputs, result and duration (L5),
+and a tool that raises leaves an `error` line behind (R28, L3).
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import wrap_tool_call
+from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import BaseTool, tool
+from langgraph.checkpoint.memory import InMemorySaver
+
+from copilot.logs import log_event
+from copilot.store import Store
+
+# R24: exactly these five tools, in this order.
+TOOL_NAMES: list[str] = [
+    "get_order",
+    "find_products",
+    "check_refund",
+    "issue_refund",
+    "create_ticket",
+]
+
+
+def build_tools(store: Store) -> list[BaseTool]:
+    """The five tools from TECH-REQUIREMENTS section 5, wired to one store.
+
+    Each tool calls the store method with the same name and gives the model
+    the result as JSON text. Exceptions are deliberately not caught here: the
+    logging middleware turns a broken tool into a polite message so the chat
+    continues (R28) and writes the `error` line (L3).
+
+    Args:
+        store: the store these tools talk to. Two agents with two stores
+            never share tickets or refunds (R18, R25-d).
+
+    Returns:
+        The five tools, in the contract's order.
+    """
+
+    @tool
+    def get_order(order_id: str) -> str:
+        """Look up one order by its ID. Any form works: qb1001, QB 1001, QB-1001.
+
+        Use it whenever a customer or staff mentions an order number. It
+        returns the order (status, items, totals) or a "not found" message.
+        Never quote an order from memory: always call this tool (R25).
+
+        Args:
+            order_id: the order the customer is asking about.
+        """
+        order = store.get_order(order_id)
+        if order is None:
+            return json.dumps(
+                {"found": False, "message": f"I could not find order {order_id}."},
+                ensure_ascii=False,
+            )
+        return json.dumps(order, ensure_ascii=False, default=str)
+
+    @tool
+    def find_products(query: str) -> str:
+        """Search the QuickBasket catalogue by name, SKU or category.
+
+        Returns up to 5 products with SKU, name, category, price and whether
+        they are in stock.
+
+        Args:
+            query: what to look for, for example "milk" or "E-401".
+        """
+        products = store.find_products(query)
+        return json.dumps(products, ensure_ascii=False, default=str)
+
+    @tool
+    def check_refund(order_id: str, sku: str, reason: str) -> str:
+        """Check whether one item of an order can still be refunded, and for how much.
+
+        Always run this before promising a refund (R25). It checks that the
+        order exists and was delivered, that the item belongs to it, that the
+        reason is one of the six and fits the product, and that the time limit
+        has not passed.
+
+        Args:
+            order_id: the order in any form.
+            sku: the item line, for example E-401.
+            reason: damaged, wrong_item, missing, expired, not_working or
+                changed_mind.
+        """
+        result = store.check_refund(order_id, sku, reason)
+        return json.dumps(result, ensure_ascii=False, default=str)
+
+    @tool
+    def issue_refund(order_id: str, sku: str, reason: str) -> str:
+        """Pay a refund for one item line. Every rule is checked again here (G10).
+
+        Only call this after check_refund said the item is eligible, and only
+        with the staff's approval. A refused attempt returns an error and uses
+        no refund number.
+
+        Args:
+            order_id: the order in any form.
+            sku: the item line, for example E-401.
+            reason: damaged, wrong_item, missing, expired, not_working or
+                changed_mind.
+        """
+        result = store.issue_refund(order_id, sku, reason)
+        return json.dumps(result, ensure_ascii=False, default=str)
+
+    @tool
+    def create_ticket(
+        summary: str,
+        category: str,
+        priority: str,
+        order_id: str | None = None,
+    ) -> str:
+        """Create a ticket for the staff when the problem cannot be solved in chat.
+
+        Use it when a rule refuses something, when a tool fails, or when the
+        customer needs a human (R25).
+
+        Args:
+            summary: one line, 1 to 200 characters, describing the problem.
+            category: order_status, refund, delivery_problem,
+                product_question, complaint or other.
+            priority: low, normal, high or urgent.
+            order_id: the order the ticket is about, if there is one.
+        """
+        result = store.create_ticket(summary, category, priority, order_id)
+        return json.dumps(result, ensure_ascii=False, default=str)
+
+    tools: list[BaseTool] = [get_order, find_products, check_refund, issue_refund, create_ticket]
+    return tools
+
+
+def system_prompt(policies_text: str, today: str) -> str:
+    """The instructions the model gets before every message (R25).
+
+    Args:
+        policies_text: the full text of ``data/policies.md``.
+        today: the store's date, like ``2026-12-21``, so the copilot knows
+            what "today" is when it counts refund days.
+
+    Returns:
+        The system prompt: the store policies word for word plus the five
+        behaviour rules. Feature 3 adds the security rules (G5).
+    """
+    return f"""You are QuickBasket's support copilot. Staff chat with you in the terminal to help their customers.
+
+Today's date: {today}. Use it whenever you count days for a refund.
+
+Store policies (follow them exactly):
+{policies_text.strip()}
+
+How to behave:
+- Use the tools for every fact about an order and never invent one.
+- Check the refund before promising it.
+- Reply in the customer's language (English, Urdu or Roman Urdu).
+- Talk only about QuickBasket: no other shops, no other topics.
+- Create a ticket when you cannot solve the problem.
+"""
+
+
+def _current_thread_id() -> str | None:
+    """The chat ID of the run we are inside, or None outside a chat (L2)."""
+    try:
+        from langgraph.config import get_config
+
+        config = get_config() or {}
+        return str((config.get("configurable") or {}).get("thread_id") or "") or None
+    except Exception:
+        return None
+
+
+def _tool_logger(log_path: str | Path) -> AgentMiddleware:
+    """Middleware around every tool call: log it (L5) and survive it breaking (R28).
+
+    Args:
+        log_path: where the lines are written (section 6).
+
+    Returns:
+        A middleware that times each tool call, writes a ``tool_call`` line
+        with its inputs, result and duration, and turns a raised exception
+        into an ``error`` line plus a polite tool message so the conversation
+        keeps going.
+    """
+
+    @wrap_tool_call
+    def log_tool_calls(request: ToolCallRequest, handler: Callable[[ToolCallRequest], ToolMessage]) -> ToolMessage:
+        name = str(request.tool_call.get("name", ""))
+        args = request.tool_call.get("args", {}) or {}
+        thread_id = _current_thread_id()
+        started = time.perf_counter()
+
+        try:
+            message = handler(request)
+        except Exception as exc:  # R28: a broken tool never crashes the chat
+            ms = int((time.perf_counter() - started) * 1000)
+            log_event(
+                log_path, "tool_call", tool=name, args=args, ok=False, ms=ms, thread_id=thread_id
+            )
+            log_event(
+                log_path,
+                "error",
+                where=f"tool:{name}",
+                error=f"{type(exc).__name__}: {exc}",
+                thread_id=thread_id,
+            )
+            return ToolMessage(
+                content=(
+                    f"The {name} tool failed ({type(exc).__name__}). Tell the staff you are "
+                    "sorry, do not invent an answer, and offer to create a ticket for them."
+                ),
+                tool_call_id=str(request.tool_call.get("id", "")),
+                name=name,
+            )
+
+        ms = int((time.perf_counter() - started) * 1000)
+        log_event(log_path, "tool_call", tool=name, args=args, ok=True, ms=ms, thread_id=thread_id)
+        return message
+
+    return log_tool_calls
+
+
+def build_agent(
+    model: Any,
+    store: Store,
+    checkpointer: Any | None = None,
+    log_path: str | Path = "logs/copilot.jsonl",
+) -> Any:
+    """Build the support agent: five tools, the instructions, logging, memory.
+
+    Args:
+        model: the chat model to use. Never created here (R29): the app passes
+            ``get_model()`` from config.py, tests pass the fake model.
+        store: the store the tools talk to. Each agent keeps its own (R25-d).
+        checkpointer: memory for the chats. None means LangGraph's in-memory
+            saver: one memory per ``thread_id``, nothing on disk (R26).
+        log_path: where every tool call is written (section 6).
+
+    Returns:
+        The agent made with LangChain's ``create_agent``.
+    """
+    policies = (Path(store.data_dir) / "policies.md").read_text(encoding="utf-8")
+    saver = checkpointer if checkpointer is not None else InMemorySaver()
+    return create_agent(
+        model,
+        tools=build_tools(store),
+        system_prompt=system_prompt(policies, store.today),
+        middleware=[_tool_logger(log_path)],
+        checkpointer=saver,
+    )
