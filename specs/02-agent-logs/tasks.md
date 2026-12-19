@@ -6,10 +6,10 @@
 
 - [x] 1 (L1, L2, L3): Write the log-writing tests | Files: tests/test_logs.py | Done when: 4 tests run and fail (no copilot/logs.py yet)
 - [x] 2 (L1, L2, L3): Build `log_event()` | Files: copilot/logs.py | Done when: task 1 tests pass
-- [ ] 3 (L4): Write the masking and 500-char tests | Files: tests/test_logs.py | Done when: 4 tests run and fail
-- [ ] 4 (L4): Mask and cut inside `log_event()` | Files: copilot/logs.py | Done when: task 3 tests pass, including nested dicts and "key never logged"
-- [ ] 5 (L7): Write the summary tests | Files: tests/test_logs.py | Done when: 3 tests run and fail
-- [ ] 6 (L7): Build `summarize_logs()` | Files: copilot/logs.py | Done when: task 5 tests pass
+- [x] 3 (L4): Write the masking and 500-char tests | Files: tests/test_logs.py | Done when: 4 tests run and fail
+- [x] 4 (L4): Mask and cut inside `log_event()` | Files: copilot/logs.py | Done when: task 3 tests pass, including nested dicts and "key never logged"
+- [x] 5 (L7): Write the summary tests | Files: tests/test_logs.py | Done when: 3 tests run and fail
+- [x] 6 (L7): Build `summarize_logs()` | Files: copilot/logs.py | Done when: task 5 tests pass
 - [ ] 7 (R24, R28): Write the tool tests (5 tools, input names, fake model drives a call, broken tool) | Files: tests/test_agent.py | Done when: 5 tests run and fail (no copilot/agent.py yet)
 - [ ] 8 (R24, R28): Build the 5 tools | Files: copilot/agent.py | Done when: task 7 tests pass
 - [ ] 9 (R25): Write the system-prompt tests | Files: tests/test_agent.py | Done when: 4 tests run and fail

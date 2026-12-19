@@ -110,6 +110,7 @@ class Store:
 
     def __init__(self, data_dir: str = "data", today: str | None = None) -> None:
         self.today: str = today if today is not None else store_today()
+        self.data_dir: str = data_dir  # so the agent can find policies.md (R25)
         base = Path(data_dir)
 
         orders = json.loads((base / "orders.json").read_text(encoding="utf-8"))
