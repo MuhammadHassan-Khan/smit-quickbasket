@@ -16,9 +16,9 @@
 - [x] 10 (R25): Build the system prompt (policies, today, behaviour rules) | Files: copilot/agent.py | Done when: task 9 tests pass
 - [x] 11 (R24, R26, R29): Write the agent, memory and model tests | Files: tests/test_agent.py | Done when: 6 tests run and fail
 - [x] 12 (R24, R26, R29): Build `build_agent()` with checkpointer and logging middleware | Files: copilot/agent.py | Done when: task 11 tests pass
-- [ ] 13 (R27, L8): Write the CLI tests (steps shown, reply at end, new, exit, logs, logs --last) | Files: tests/test_agent.py | Done when: 4 tests run and fail (no copilot/cli.py yet)
-- [ ] 14 (R27, L8): Build the `chat`, `logs` and `logs --last N` commands | Files: copilot/cli.py | Done when: task 13 tests pass
-- [ ] 15 (L5, L6): Write and build the tool-call and approval log lines | Files: tests/test_logs.py, copilot/agent.py | Done when: both lines have every field from section 6
+- [x] 13 (R27, L8): Write the CLI tests (steps shown, reply at end, new, exit, logs, logs --last) | Files: tests/test_agent.py | Done when: 4 tests run and fail (no copilot/cli.py yet)
+- [x] 14 (R27, L8): Build the `chat`, `logs` and `logs --last N` commands | Files: copilot/cli.py | Done when: task 13 tests pass
+- [x] 15 (L5, L6): Write and build the tool-call and approval log lines | Files: tests/test_logs.py, copilot/agent.py | Done when: both lines have every field from section 6
 - [ ] 16 (R28): The broken-tool-by-hand check: a failing tool, the apology, the `error` line | Files: (none) | Done when: chat continues and the log shows the error
 - [ ] 17: Try the 5-message chat from the plan by hand, then `logs` and `logs --last 20` | Files: (none) | Done when: every expected result matches and no personal data is in the log
 - [ ] Last: run `python -m pytest`, set the spec status to Done | Done when: all tests are green
