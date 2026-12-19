@@ -30,6 +30,26 @@ def _new_thread() -> str:
     return uuid.uuid4().hex
 
 
+def _text_of(message: Any) -> str:
+    """The plain text of a model reply.
+
+    Gemini 3 returns content as a list of blocks (with thought signatures in
+    ``extras``), the fake model and other providers return a plain string.
+    Staff must see text either way (R27).
+    """
+    content = getattr(message, "content", "")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts = [
+            str(block.get("text", ""))
+            for block in content
+            if isinstance(block, dict) and block.get("type", "text") == "text"
+        ]
+        return "".join(parts).strip()
+    return str(content).strip()
+
+
 def _ask(agent: Any, text: str, thread_id: str, write: Callable[[str], None]) -> str:
     """Send one message and show the tool steps while the agent works (R27).
 
@@ -56,8 +76,10 @@ def _ask(agent: Any, text: str, thread_id: str, write: Callable[[str], None]) ->
                 tool_calls = getattr(message, "tool_calls", None) or []
                 for call in tool_calls:
                     write(f"  ... using {call.get('name', 'a tool')}")
-                if not tool_calls and str(message.content).strip():
-                    reply = str(message.content)
+                if not tool_calls:
+                    text_reply = _text_of(message)
+                    if text_reply:
+                        reply = text_reply
     return reply
 
 
