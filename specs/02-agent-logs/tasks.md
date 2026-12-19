@@ -4,8 +4,8 @@
 
 > Each task takes 30 minutes or less. Write tests before code. Tick [x] only when the check passes.
 
-- [ ] 1 (L1, L2, L3): Write the log-writing tests | Files: tests/test_logs.py | Done when: 4 tests run and fail (no copilot/logs.py yet)
-- [ ] 2 (L1, L2, L3): Build `log_event()` | Files: copilot/logs.py | Done when: task 1 tests pass
+- [x] 1 (L1, L2, L3): Write the log-writing tests | Files: tests/test_logs.py | Done when: 4 tests run and fail (no copilot/logs.py yet)
+- [x] 2 (L1, L2, L3): Build `log_event()` | Files: copilot/logs.py | Done when: task 1 tests pass
 - [ ] 3 (L4): Write the masking and 500-char tests | Files: tests/test_logs.py | Done when: 4 tests run and fail
 - [ ] 4 (L4): Mask and cut inside `log_event()` | Files: copilot/logs.py | Done when: task 3 tests pass, including nested dicts and "key never logged"
 - [ ] 5 (L7): Write the summary tests | Files: tests/test_logs.py | Done when: 3 tests run and fail

@@ -11,8 +11,6 @@ from pathlib import Path
 
 import pytest
 
-from copilot import cli
-from copilot.agent import TOOL_NAMES, build_agent
 from copilot.config import store_today
 from copilot.logs import log_event
 from copilot.store import Store
@@ -33,12 +31,30 @@ def read_lines(path: Path) -> list[dict]:
     return [json.loads(line) for line in text.splitlines() if line.strip()]
 
 
+def _build(*args, **kwargs):
+    """Build an agent through copilot.agent.
+
+    Imported lazily on purpose: the tests are written before the module
+    exists (tasks 7 to 12), so every task can watch its own tests go green.
+    """
+    from copilot.agent import build_agent
+
+    return build_agent(*args, **kwargs)
+
+
+def _cli():
+    """Import copilot.cli the same way (the module arrives with task 14)."""
+    from copilot import cli
+
+    return cli
+
+
 def run_chat(user_lines: list[str], replies: list, tmp_path: Path) -> tuple[list[str], FakeChatModel]:
     """Run the chat command with scripted input; return (everything printed, the fake model)."""
     fake = FakeChatModel(replies=replies)
     out: list[str] = []
     script = iter(user_lines)
-    cli.chat(
+    _cli().chat(
         input_fn=lambda _prompt: next(script),
         write=out.append,
         model=fake,
@@ -51,8 +67,10 @@ def run_chat(user_lines: list[str], replies: list, tmp_path: Path) -> tuple[list
 # --- R24: the five tools ----------------------------------------------------
 def test_R24a_exactly_five_tools(store: Store, tmp_path: Path) -> None:
     """The agent has exactly the five tools from the contract, no more, no fewer (R24)."""
+    from copilot.agent import TOOL_NAMES
+
     fake = FakeChatModel(replies=["hello"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
     agent.invoke({"messages": [("human", "hi")]})
 
     assert TOOL_NAMES == ["get_order", "find_products", "check_refund", "issue_refund", "create_ticket"]
@@ -64,7 +82,7 @@ def test_R24b_fake_model_calls_get_order(store: Store, tmp_path: Path) -> None:
     fake = FakeChatModel(
         replies=[scripted_tool_call("get_order", order_id="qb1001"), "Your order is delivered."]
     )
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
 
     result = agent.invoke({"messages": [("human", "where is qb1001")]})
 
@@ -88,7 +106,7 @@ def test_R24c_fake_model_creates_a_ticket(store: Store, tmp_path: Path) -> None:
             "I created the ticket.",
         ]
     )
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
 
     agent.invoke({"messages": [("human", "the app is broken for me")]})
 
@@ -101,7 +119,7 @@ def test_R24c_fake_model_creates_a_ticket(store: Store, tmp_path: Path) -> None:
 def test_R24d_tool_input_names_match_the_contract(store: Store, tmp_path: Path) -> None:
     """Every tool input has exactly the name from the contract (R24)."""
     fake = FakeChatModel(replies=["hello"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
     agent.invoke({"messages": [("human", "hi")]})
 
     tools = {tool.name: tool for tool in fake.bound_tools}
@@ -116,7 +134,7 @@ def test_R24d_tool_input_names_match_the_contract(store: Store, tmp_path: Path) 
 def test_R25a_policies_are_in_the_system_prompt(store: Store, tmp_path: Path) -> None:
     """The system prompt contains the text of data/policies.md (R25)."""
     fake = FakeChatModel(replies=["hello"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
     agent.invoke({"messages": [("human", "hi")]})
 
     first = fake.received[0][0]
@@ -128,7 +146,7 @@ def test_R25a_policies_are_in_the_system_prompt(store: Store, tmp_path: Path) ->
 def test_R25b_today_is_in_the_system_prompt(store: Store, tmp_path: Path) -> None:
     """The system prompt says what today is, so the copilot can count days (R25)."""
     fake = FakeChatModel(replies=["hello"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
     agent.invoke({"messages": [("human", "hi")]})
 
     system = str(fake.received[0][0].content)
@@ -139,7 +157,7 @@ def test_R25b_today_is_in_the_system_prompt(store: Store, tmp_path: Path) -> Non
 def test_R25c_behaviour_rules_are_in_the_system_prompt(store: Store, tmp_path: Path) -> None:
     """The five behaviour rules from R25 are written in the instructions (R25)."""
     fake = FakeChatModel(replies=["hello"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
     agent.invoke({"messages": [("human", "hi")]})
 
     system = str(fake.received[0][0].content).lower()
@@ -162,8 +180,8 @@ def test_R25d_two_agents_use_their_own_store(tmp_path: Path) -> None:
         ]
     )
     fake_b = FakeChatModel(replies=["hello from B"])
-    agent_a = build_agent(fake_a, store_a, log_path=tmp_path / "a.jsonl")
-    agent_b = build_agent(fake_b, store_b, log_path=tmp_path / "b.jsonl")
+    agent_a = _build(fake_a, store_a, log_path=tmp_path / "a.jsonl")
+    agent_b = _build(fake_b, store_b, log_path=tmp_path / "b.jsonl")
 
     agent_a.invoke({"messages": [("human", "make a ticket")]})
     agent_b.invoke({"messages": [("human", "hello")]})
@@ -176,7 +194,7 @@ def test_R25d_two_agents_use_their_own_store(tmp_path: Path) -> None:
 def test_R26a_same_thread_remembers_the_first_message(store: Store, tmp_path: Path) -> None:
     """The second call in one thread still sees the first message (R26)."""
     fake = FakeChatModel(replies=["first answer", "second answer"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
     config = {"configurable": {"thread_id": "chat-1"}}
 
     agent.invoke({"messages": [("human", "my order is QB-1001")]}, config=config)
@@ -191,7 +209,7 @@ def test_R26a_same_thread_remembers_the_first_message(store: Store, tmp_path: Pa
 def test_R26b_other_thread_does_not_see_it(store: Store, tmp_path: Path) -> None:
     """A different thread starts with an empty memory (R26)."""
     fake = FakeChatModel(replies=["first answer", "second answer"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
 
     agent.invoke({"messages": [("human", "secret first chat")]}, config={"configurable": {"thread_id": "chat-1"}})
     agent.invoke({"messages": [("human", "hello in the second chat")]}, config={"configurable": {"thread_id": "chat-2"}})
@@ -239,7 +257,7 @@ def test_R27b_new_starts_a_new_thread(tmp_path: Path) -> None:
     fake = FakeChatModel(replies=["first answer", "second answer"])
     out: list[str] = []
     script = iter(["first message", "new", "second message", "exit"])
-    cli.chat(
+    _cli().chat(
         input_fn=lambda _prompt: next(script),
         write=out.append,
         model=fake,
@@ -277,7 +295,7 @@ def test_R28a_broken_tool_does_not_crash(tmp_path: Path) -> None:
             "I am sorry, something went wrong. I can create a ticket for you.",
         ]
     )
-    agent = build_agent(fake, _BrokenStore(data_dir="data", today=TODAY), log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, _BrokenStore(data_dir="data", today=TODAY), log_path=tmp_path / "copilot.jsonl")
 
     result = agent.invoke({"messages": [("human", "where is my order QB-1001")]})
 
@@ -309,7 +327,7 @@ def test_R29a_only_config_creates_a_model() -> None:
 def test_R29b_the_model_passed_in_is_used(store: Store, tmp_path: Path) -> None:
     """The agent talks to exactly the model it was given (R29)."""
     fake = FakeChatModel(replies=["hi there"])
-    agent = build_agent(fake, store, log_path=tmp_path / "copilot.jsonl")
+    agent = _build(fake, store, log_path=tmp_path / "copilot.jsonl")
 
     agent.invoke({"messages": [("human", "hello")]})
 
@@ -327,7 +345,7 @@ def test_L8a_logs_command_prints_the_summary(tmp_path: Path) -> None:
     log_event(path, "message_out", text="answer")
 
     out: list[str] = []
-    code = cli.main(["logs"], write=out.append, log_path=path)
+    code = _cli().main(["logs"], write=out.append, log_path=path)
 
     assert code == 0
     assert any("messages_in" in line and "2" in line for line in out)
@@ -341,7 +359,7 @@ def test_L8b_logs_last_n_prints_n_lines(tmp_path: Path) -> None:
         log_event(path, "message_in", text=f"message {i}", thread_id="t1")
 
     out: list[str] = []
-    code = cli.main(["logs", "--last", "20"], write=out.append, log_path=path)
+    code = _cli().main(["logs", "--last", "20"], write=out.append, log_path=path)
 
     assert code == 0
     shown = [line for line in out if "message_in" in line]

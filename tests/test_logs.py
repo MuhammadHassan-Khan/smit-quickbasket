@@ -9,12 +9,18 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from copilot.agent import build_agent
-from copilot.logs import log_event, summarize_logs
+from copilot.logs import log_event
 from copilot.store import Store
 from tests.fakes import FakeChatModel, scripted_tool_call
 
 TODAY = "2026-12-21"
+
+
+def summarize(path: Path) -> dict[str, int]:
+    """Run summarize_logs (imported lazily: the function arrives with task 6)."""
+    from copilot.logs import summarize_logs
+
+    return summarize_logs(path)
 
 
 def read_lines(path: Path) -> list[dict]:
@@ -200,7 +206,7 @@ def test_L7a_summary_counts_are_exact(tmp_path: Path) -> None:
     log_event(path, "approval", tool="issue_refund", decision="reject", reason="no")
     log_event(path, "error", where="model", error="boom")
 
-    assert summarize_logs(path) == {
+    assert summarize(path) == {
         "messages_in": 2,
         "messages_out": 1,
         "tool_calls": 3,
@@ -214,7 +220,7 @@ def test_L7a_summary_counts_are_exact(tmp_path: Path) -> None:
 
 def test_L7b_missing_file_gives_all_zeros(tmp_path: Path) -> None:
     """A missing log file summarizes to all zeros, never an error (L7)."""
-    summary = summarize_logs(tmp_path / "does" / "not" / "exist.jsonl")
+    summary = summarize(tmp_path / "does" / "not" / "exist.jsonl")
     assert summary == {
         "messages_in": 0,
         "messages_out": 0,
@@ -232,7 +238,7 @@ def test_L7c_summary_has_exactly_those_keys(tmp_path: Path) -> None:
     path = tmp_path / "copilot.jsonl"
     log_event(path, "message_in", text="a")
 
-    assert set(summarize_logs(path)) == {
+    assert set(summarize(path)) == {
         "messages_in",
         "messages_out",
         "tool_calls",
@@ -254,6 +260,8 @@ class _BrokenStore(Store):
 
 def test_R28b_broken_tool_is_logged_as_error(tmp_path: Path) -> None:
     """A tool that raises leaves an `error` line behind and the run still ends (R28)."""
+    from copilot.agent import build_agent  # lazy: agent.py arrives with task 8
+
     path = tmp_path / "copilot.jsonl"
     model = FakeChatModel(
         replies=[
