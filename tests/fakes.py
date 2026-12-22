@@ -58,6 +58,9 @@ class FakeChatModel(BaseChatModel):
     received: list[list[AnyMessage]] = Field(default_factory=list)
     """Every list of messages the model was asked to answer, in order."""
 
+    bound_tools: list[Any] = Field(default_factory=list)
+    """The tools create_agent showed the model (R24): exactly the agent's five."""
+
     call_count: int = 0
     """How many times the model was called."""
 
@@ -94,6 +97,7 @@ class FakeChatModel(BaseChatModel):
     # --- What create_agent needs ------------------------------------------
     def bind_tools(self, tools: Sequence[Any], **kwargs: Any) -> "FakeChatModel":
         """create_agent calls this to show the model its tools. The fake accepts them."""
+        self.bound_tools = list(tools)
         return self
 
     def with_structured_output(self, schema: Any, **kwargs: Any) -> Callable[[], Any]:
