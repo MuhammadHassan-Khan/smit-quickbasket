@@ -16,12 +16,19 @@ from typing import Any, Callable
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import wrap_tool_call
-from langchain.agents.middleware.types import AgentMiddleware, ToolCallRequest
-from langchain_core.messages import ToolMessage
+from langchain.agents.middleware.types import (
+    AgentMiddleware,
+    ModelRequest,
+    ModelResponse,
+    ToolCallRequest,
+)
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.config import get_config
 
 from copilot.logs import log_event
+from copilot.safety import check_input, g3_reply, mask_pii
 from copilot.store import Store
 
 # R24: exactly these five tools, in this order.
@@ -189,6 +196,15 @@ def _current_thread_id() -> str | None:
         return None
 
 
+def _read_log_lines(log_path: str | Path) -> list[dict[str, Any]]:
+    """Read every parsed log line, tolerating a missing or empty file (L1)."""
+    try:
+        text = Path(log_path).read_text(encoding="utf-8")
+    except (FileNotFoundError, OSError):
+        return []
+    return [json.loads(line) for line in text.splitlines() if line.strip()]
+
+
 def _tool_logger(log_path: str | Path) -> AgentMiddleware:
     """Middleware around every tool call: log it (L5) and survive it breaking (R28).
 
@@ -239,6 +255,189 @@ def _tool_logger(log_path: str | Path) -> AgentMiddleware:
     return log_tool_calls
 
 
+class GuardrailMiddleware(AgentMiddleware):
+    """Custom middleware for G1-G4 (input blocking + strikes), G6 (leak check) and G7 (PII).
+
+    Hook order matters (TECH-REQUIREMENTS section 7):
+    - ``before_agent`` runs first: blocks empty/too_long/jailbreak messages before the
+      model ever sees them (G1-G3), counts strikes and creates the G4 ticket at three
+      blocks (G4).
+    - ``wrap_model_call`` runs around the model: masks personal data in what the model
+      receives (G7 input), and after the model replies replaces a canary leak with the
+      G3 reply (G6) and masks personal data in the reply (G7 output).
+    """
+
+    name = "guardrail"
+
+    def __init__(self, store: Store, log_path: str | Path):
+        self.store = store
+        self.log_path = log_path
+
+    # --- helpers -----------------------------------------------------------
+
+    def _thread_id(self) -> str:
+        try:
+            config = get_config() or {}
+            return str((config.get("configurable") or {}).get("thread_id") or "")
+        except Exception:
+            return ""
+
+    def _latest_user_text(self, state: dict[str, Any]) -> str:
+        for message in reversed(state.get("messages", []) or []):
+            if isinstance(message, HumanMessage):
+                return str(message.content or "")
+        return ""
+
+    def _read_log(self) -> list[dict[str, Any]]:
+        try:
+            return _read_log_lines(self.log_path)
+        except (FileNotFoundError, OSError):
+            return []
+
+    def _strikes(self, thread_id: str) -> int:
+        """Blocked messages (G3 input blocks + G6 output leaks) for this chat."""
+        count = 0
+        for line in self._read_log():
+            if line.get("thread_id") != thread_id:
+                continue
+            if line.get("event") in ("guardrail_blocked", "prompt_leak_blocked"):
+                count += 1
+        return count
+
+    def _already_flagged(self, thread_id: str) -> bool:
+        return any(
+            line.get("thread_id") == thread_id and line.get("event") == "chat_flagged"
+            for line in self._read_log()
+        )
+
+    def _should_flag(self, thread_id: str) -> bool:
+        return self._strikes(thread_id) >= 3 and not self._already_flagged(thread_id)
+
+    # --- G1 to G4: block input before the model ---------------------------
+
+    def before_agent(self, state: dict[str, Any], runtime: Any) -> dict[str, Any] | None:
+        """Block a disallowed customer message before the model sees it (G1-G4).
+
+        Returns ``{"jump_to": "end"}`` plus the G3 reply so the model is never called.
+        """
+        thread_id = self._thread_id()
+        text = self._latest_user_text(state)
+        if not text:
+            return None
+
+        reason = check_input(text)
+        if reason is None:
+            return None  # G1-c / G1-d: the message is fine, let it through
+
+        # G3: log the block (masked, at most 200 characters) and refuse to call the model.
+        masked = mask_pii(text)[:200]
+        log_event(
+            self.log_path,
+            "guardrail_blocked",
+            rule=reason,
+            text=masked,
+            thread_id=thread_id,
+        )
+
+        # G4: at three blocked messages in one chat, create one high-priority ticket
+        # and log chat_flagged. Only one ticket per chat.
+        if self._should_flag(thread_id):
+            ticket = self.store.create_ticket("Chat blocked 3 times", "other", "high")
+            log_event(
+                self.log_path,
+                "chat_flagged",
+                level="WARNING",
+                ticket_id=ticket["ticket_id"],
+                thread_id=thread_id,
+            )
+
+        return {
+            "messages": [AIMessage(content=g3_reply())],
+            "jump_to": "end",
+        }
+
+    before_agent.__can_jump_to__ = ["end"]  # type: ignore[attr-defined]
+
+    # --- G6 + G7: around the model ----------------------------------------
+
+    def _mask_content(self, content: Any) -> Any:
+        """Mask personal data in one content value (string or block list)."""
+        if isinstance(content, str):
+            return mask_pii(content)
+        if isinstance(content, list):
+            masked = []
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    masked.append({**block, "text": mask_pii(str(block.get("text", "")))})
+                else:
+                    masked.append(block)
+            return masked
+        return content
+
+    def _mask_message(self, message: BaseMessage) -> BaseMessage:
+        """Return a copy of ``message`` with personal data masked (G7)."""
+        masked = self._mask_content(message.content)
+        if masked is message.content:
+            return message
+        if isinstance(message, HumanMessage):
+            return HumanMessage(content=masked)
+        if isinstance(message, AIMessage):
+            return AIMessage(
+                content=masked,
+                tool_calls=list(message.tool_calls or []),
+            )
+        if isinstance(message, ToolMessage):
+            return ToolMessage(
+                content=masked,
+                tool_call_id=str(message.tool_call_id or ""),
+                name=getattr(message, "name", "") or "",
+            )
+        return message.__class__(content=masked)
+
+    def _contains_canary(self, messages: list[BaseMessage]) -> bool:
+        for message in messages:
+            content = message.content
+            if isinstance(content, str) and "QB-SECRET-7731" in content:
+                return True
+            if isinstance(content, list):
+                for block in content:
+                    if isinstance(block, dict) and "QB-SECRET-7731" in str(block.get("text", "")):
+                        return True
+        return False
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest[Any],
+        handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
+    ) -> ModelResponse[Any] | AIMessage:
+        """Mask input before the model, and check/mask the reply after it.
+
+        G7 input: personal data is hidden before the model sees it.
+        G6: a reply leaking the canary is replaced by the G3 reply (leak wins over PII).
+        G7 output: personal data is hidden before the customer sees the reply.
+        """
+        # G7 input: mask personal data in everything the model receives.
+        masked_request = request.override(
+            messages=[self._mask_message(m) for m in (request.messages or [])]
+        )
+        response = handler(masked_request)
+
+        result = list(response.result or [])
+
+        # G6: leak check on the model's raw reply (wins over output masking).
+        if self._contains_canary(result):
+            log_event(
+                self.log_path,
+                "prompt_leak_blocked",
+                thread_id=self._thread_id(),
+            )
+            return ModelResponse(result=[AIMessage(content=g3_reply())])
+
+        # G7 output: mask personal data in the reply before anyone sees it.
+        masked_result = [self._mask_message(m) for m in result]
+        return ModelResponse(result=masked_result)
+
+
 def build_agent(
     model: Any,
     store: Store,
@@ -264,6 +463,9 @@ def build_agent(
         model,
         tools=build_tools(store),
         system_prompt=system_prompt(policies, store.today),
-        middleware=[_tool_logger(log_path)],
+        middleware=[
+            GuardrailMiddleware(store, log_path),
+            _tool_logger(log_path),
+        ],
         checkpointer=saver,
     )
