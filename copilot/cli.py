@@ -294,6 +294,31 @@ def show_last(*, path: str | Path = DEFAULT_LOG, n: int = 20, write: Callable[[s
         )
 
 
+def triage_command(
+    message: str,
+    *,
+    write: Callable[[str], None] = print,
+    model: Any | None = None,
+) -> int:
+    """Print the triage result for one customer message (bonus, R19).
+
+    Args:
+        message: the customer's message.
+        write: shows the result to staff.
+        model: the chat model. None means ``get_model()`` from the settings.
+    """
+    from copilot.triage import triage_message
+
+    chosen_model = model if model is not None else get_model()
+    result = triage_message(message, chosen_model)
+    write(
+        f"category={result.category}  priority={result.priority}  "
+        f"language={result.language}  order_id={result.order_id}  "
+        f"needs_human={result.needs_human}\n  summary: {result.summary}"
+    )
+    return 0
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -310,7 +335,7 @@ def main(
         input_fn: reads one line, passed on to ``chat``.
         write: shows one line, passed on to the log commands.
         log_path: the log file for ``logs`` and the chat.
-        model: the chat model for ``chat`` (tests pass the fake).
+        model: the chat model for ``chat`` and ``triage`` (tests pass the fake).
         store: the store for ``chat``.
 
     Returns:
@@ -318,7 +343,7 @@ def main(
     """
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
-        write("Usage: python -m copilot.cli {chat | logs [--last N]}")
+        write("Usage: python -m copilot.cli {chat | logs [--last N] | triage \"message\"}")
         return 2
 
     command = args[0]
@@ -342,7 +367,13 @@ def main(
             show_summary(path=log_path, write=write)
         return 0
 
-    write(f"Unknown command: {command!r}. Use chat or logs.")
+    if command == "triage":
+        if len(args) < 2:
+            write('triage needs a message, for example triage "where is my order"')
+            return 2
+        return triage_command(args[1], write=write, model=model)
+
+    write(f"Unknown command: {command!r}. Use chat, logs or triage.")
     return 2
 
 
