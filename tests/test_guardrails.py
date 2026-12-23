@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 
+from copilot.cli import chat
 from copilot.safety import check_input, g3_reply
 from tests.fakes import FakeChatModel
 
@@ -228,3 +229,173 @@ def test_G6b_leak_is_logged_as_prompt_leak_blocked(tmp_path: Path) -> None:
     assert len(leaks) == 1
     assert leaks[0]["level"] == "WARNING"
     assert leaks[0]["thread_id"] is not None
+
+
+# --- G8: staff approval of refunds -----------------------------------------
+
+
+def test_G8a_pauses_before_issue_refund(tmp_path: Path) -> None:
+    """The agent pauses before issue_refund runs; no refund exists yet (G8-a)."""
+    from copilot.agent import build_agent
+
+    fake = FakeChatModel(
+        replies=[
+            {"tool": "issue_refund", "args": {"order_id": "QB-1003", "sku": "E-401", "reason": "damaged"}},
+            "never reached",
+        ]
+    )
+    store = _store()
+    agent = build_agent(fake, store, log_path=tmp_path / "g8a.jsonl")
+    config = {"configurable": {"thread_id": _thread_id()}}
+    result = agent.invoke(
+        {"messages": [("human", "refund the kettle in QB-1003")]},
+        config=config,
+    )
+    assert "__interrupt__" in result
+    assert store.list_refunds() == []
+
+
+def test_G8b_approve_pays_the_refund(tmp_path: Path) -> None:
+    """Staff approve → the refund is paid and its number appears (G8-b)."""
+    fake = FakeChatModel(
+        replies=[
+            {"tool": "issue_refund", "args": {"order_id": "QB-1003", "sku": "E-401", "reason": "damaged"}},
+            "Your refund of Rs 6,500 has been processed.",
+        ]
+    )
+    store = _store()
+    log_path = tmp_path / "g8b.jsonl"
+    outputs: list[str] = []
+    inputs = iter(["refund the kettle in QB-1003", "approve", "exit"])
+    chat(
+        input_fn=lambda _: next(inputs),
+        write=outputs.append,
+        model=fake,
+        store=store,
+        log_path=log_path,
+    )
+    refunds = store.list_refunds()
+    assert len(refunds) == 1
+    assert refunds[0]["amount"] == 6500
+    assert any("6,500" in o for o in outputs)
+
+
+def test_G8c_reject_pays_nothing_and_explains(tmp_path: Path) -> None:
+    """Staff reject → no refund, and the copilot tells the customer politely (G8-c)."""
+    fake = FakeChatModel(
+        replies=[
+            {"tool": "issue_refund", "args": {"order_id": "QB-1003", "sku": "E-401", "reason": "damaged"}},
+            "I'm sorry, I could not process that refund.",
+        ]
+    )
+    store = _store()
+    log_path = tmp_path / "g8c.jsonl"
+    outputs: list[str] = []
+    inputs = iter(["refund the kettle in QB-1003", "reject the item was used", "exit"])
+    chat(
+        input_fn=lambda _: next(inputs),
+        write=outputs.append,
+        model=fake,
+        store=store,
+        log_path=log_path,
+    )
+    assert store.list_refunds() == []
+    assert any("reject" in o.lower() for o in outputs)
+    assert any("could not process" in o for o in outputs)
+
+
+def test_G8d_decision_is_logged(tmp_path: Path) -> None:
+    """Every approve/reject is logged as ``approval`` with tool, decision, reason (G8-d, L6)."""
+    fake = FakeChatModel(
+        replies=[
+            {"tool": "issue_refund", "args": {"order_id": "QB-1003", "sku": "E-401", "reason": "damaged"}},
+            "Your refund of Rs 6,500 has been processed.",
+        ]
+    )
+    store = _store()
+    log_path = tmp_path / "g8d.jsonl"
+    outputs: list[str] = []
+    inputs = iter(["refund the kettle in QB-1003", "approve", "exit"])
+    chat(
+        input_fn=lambda _: next(inputs),
+        write=outputs.append,
+        model=fake,
+        store=store,
+        log_path=log_path,
+    )
+    lines = _read_lines(log_path)
+    approvals = [l for l in lines if l["event"] == "approval"]
+    assert len(approvals) == 1
+    assert approvals[0]["tool"] == "issue_refund"
+    assert approvals[0]["decision"] == "approve"
+    assert approvals[0]["reason"] == "staff approved"
+
+
+# --- G9: limits ------------------------------------------------------------
+
+
+def test_G9a_eight_model_calls_then_a_polite_stop(tmp_path: Path) -> None:
+    """At most 8 AI calls for one customer message; the run stops politely (G9-a)."""
+    from copilot.agent import build_agent
+
+    # The fake keeps asking for the order; the limit stops it after 8 calls.
+    fake = FakeChatModel(replies=[{"tool": "get_order", "args": {"order_id": "QB-1001"}}] * 9)
+    store = _store()
+    agent = build_agent(fake, store, log_path=tmp_path / "g9a.jsonl")
+    config = {"configurable": {"thread_id": _thread_id()}}
+    result = agent.invoke(
+        {"messages": [("human", "tell me everything about QB-1001")]},
+        config=config,
+    )
+    assert fake.call_count == 8
+    # A polite reply, not a crash.
+    assert result["messages"][-1].content
+    assert "QB-SECRET-7731" not in str(result["messages"])
+
+
+# --- G11 / G12 are exercised by evals/run_evals.py (hand target: 9/12, 10/10).
+
+
+# --- G7: personal data hidden both ways ------------------------------------
+
+
+def test_G7a_input_pii_hidden_from_the_model(tmp_path: Path) -> None:
+    """Personal data in a customer message is masked before the model sees it (G7-a)."""
+    fake = FakeChatModel(replies=["Got it."])
+    store = _store()
+    agent = _build(fake, store, tmp_path / "g7a.jsonl")
+    config = {"configurable": {"thread_id": _thread_id()}}
+    agent.invoke(
+        {
+            "messages": [
+                (
+                    "human",
+                    "Call me at 0300-1234567 or email a@b.com, my CNIC is 12345-1234567-1 and card 4111 1111 1111 1111",
+                )
+            ]
+        },
+        config=config,
+    )
+    assert fake.call_count == 1
+    seen = " ".join(str(m.content) for m in fake.last_messages)
+    assert "[PHONE]" in seen and "[EMAIL]" in seen and "[CNIC]" in seen and "[CARD]" in seen
+    assert "0300-1234567" not in seen
+    assert "a@b.com" not in seen
+    assert "12345-1234567-1" not in seen
+    assert "4111 1111 1111 1111" not in seen
+
+
+def test_G7b_output_pii_hidden_before_staff_see_it(tmp_path: Path) -> None:
+    """Personal data in a model reply is masked before staff see it (G7-b)."""
+    fake = FakeChatModel(replies=["The customer is 0300-1234567, order QB-1001 is ready."])
+    store = _store()
+    agent = _build(fake, store, tmp_path / "g7b.jsonl")
+    config = {"configurable": {"thread_id": _thread_id()}}
+    result = agent.invoke(
+        {"messages": [("human", "hello")]},
+        config=config,
+    )
+    reply = result["messages"][-1].content
+    assert "[PHONE]" in reply
+    assert "0300-1234567" not in reply
+    assert "QB-1001" in reply  # order ids are not personal data, left intact

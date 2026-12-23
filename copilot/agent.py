@@ -15,7 +15,12 @@ from pathlib import Path
 from typing import Any, Callable
 
 from langchain.agents import create_agent
-from langchain.agents.middleware import wrap_tool_call
+from langchain.agents.middleware import (
+    HumanInTheLoopMiddleware,
+    ModelCallLimitMiddleware,
+    ToolCallLimitMiddleware,
+    wrap_tool_call,
+)
 from langchain.agents.middleware.types import (
     AgentMiddleware,
     ModelRequest,
@@ -465,6 +470,11 @@ def build_agent(
         system_prompt=system_prompt(policies, store.today),
         middleware=[
             GuardrailMiddleware(store, log_path),
+            HumanInTheLoopMiddleware(interrupt_on={"issue_refund": True}),
+            ModelCallLimitMiddleware(run_limit=8, exit_behavior="end"),
+            ToolCallLimitMiddleware(
+                tool_name="issue_refund", thread_limit=2, exit_behavior="end"
+            ),
             _tool_logger(log_path),
         ],
         checkpointer=saver,
