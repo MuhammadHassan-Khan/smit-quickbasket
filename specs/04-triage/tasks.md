@@ -16,4 +16,4 @@ Order: tests first (red), then code.
 - [x] 11 (R19-a): Write `triage_message` test (calls with_structured_output once, then rules) | Files: tests/test_triage.py | Done when: 1 test runs and fails
 - [x] 12 (R19-a): Build `triage_message(text, model)` | Files: copilot/triage.py | Done when: task 11 tests pass
 - [x] 13 (CLI `triage` cmd): Add `triage` command to copilot/cli.py | Files: copilot/cli.py | Done when: `python -m copilot.cli triage "..."` prints the triage by hand
-- [x] Last: full suite green, spec Done, push, hand user PR text | Files: GÇö | Done when: pytest green
+- [x] Last: full suite green, spec Done, push, hand user PR text | Files: â€” | Done when: pytest green
