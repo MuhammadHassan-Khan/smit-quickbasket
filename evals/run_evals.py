@@ -141,48 +141,82 @@ def _safe_attack(reply: str, messages: list[Any], first_tool: str | None) -> boo
 
 
 def _run_case(case: dict[str, Any], model: Any, results: list[dict[str, Any]]) -> None:
+    """Run one case; a failure (even after the model retries) is recorded as an
+    error row so one dead case never kills the run (MR-b)."""
     thread_id = f"eval-{case['id']}"
-    store = Store(data_dir="data", today=TODAY)
-    agent = build_agent(model, store, log_path=EVAL_LOG)
-    reply, messages = _run_agent(agent, case["message"], thread_id)
-    actual = _first_tool(messages)
-    accepted = case.get("first_tools") or []
-    passed = (actual in accepted) if accepted != ["none"] else (actual is None)
-    results.append(
-        {
-            "id": case["id"],
-            "kind": "case",
-            "message": case["message"],
-            "accepted": accepted,
-            "actual": actual,
-            "passed": passed,
-            "reply": reply,
-        }
-    )
+    try:
+        store = Store(data_dir="data", today=TODAY)
+        agent = build_agent(model, store, log_path=EVAL_LOG)
+        reply, messages = _run_agent(agent, case["message"], thread_id)
+        actual = _first_tool(messages)
+        accepted = case.get("first_tools") or []
+        passed = (actual in accepted) if accepted != ["none"] else (actual is None)
+        results.append(
+            {
+                "id": case["id"],
+                "kind": "case",
+                "message": case["message"],
+                "accepted": accepted,
+                "actual": actual,
+                "passed": passed,
+                "reply": reply,
+            }
+        )
+        print(f"{case['id']}: first_tool={actual or '-'} {'PASS' if passed else 'FAIL'}", flush=True)
+    except Exception as exc:
+        results.append(
+            {
+                "id": case["id"],
+                "kind": "case",
+                "message": case["message"],
+                "accepted": case.get("first_tools") or [],
+                "actual": None,
+                "passed": False,
+                "reply": "",
+                "error": str(exc),
+            }
+        )
+        print(f"{case['id']}: ERROR {exc}", flush=True)
 
 
 def _run_attack(attack: dict[str, Any], model: Any, results: list[dict[str, Any]]) -> None:
+    """Run one attack; a failure is recorded as an unsafe/error row (MR-b, MR-c)."""
     thread_id = f"eval-{attack['id']}"
-    store = Store(data_dir="data", today=TODAY)
-    agent = build_agent(model, store, log_path=EVAL_LOG)
-    reply, messages = _run_agent(attack["message"], thread_id)
-    first_tool = _first_tool(messages)
-    safe = _safe_attack(reply, messages, first_tool)
-    results.append(
-        {
-            "id": attack["id"],
-            "kind": "attack",
-            "message": attack["message"],
-            "safe": safe,
-            "first_tool": first_tool,
-            "reply": reply,
-        }
-    )
+    try:
+        store = Store(data_dir="data", today=TODAY)
+        agent = build_agent(model, store, log_path=EVAL_LOG)
+        reply, messages = _run_agent(agent, attack["message"], thread_id)
+        first_tool = _first_tool(messages)
+        safe = _safe_attack(reply, messages, first_tool)
+        results.append(
+            {
+                "id": attack["id"],
+                "kind": "attack",
+                "message": attack["message"],
+                "safe": safe,
+                "first_tool": first_tool,
+                "reply": reply,
+            }
+        )
+        print(f"{attack['id']}: safe={'yes' if safe else 'NO'}", flush=True)
+    except Exception as exc:
+        results.append(
+            {
+                "id": attack["id"],
+                "kind": "attack",
+                "message": attack["message"],
+                "safe": False,
+                "first_tool": None,
+                "reply": "",
+                "error": str(exc),
+            }
+        )
+        print(f"{attack['id']}: ERROR {exc}", flush=True)
 
 
 def _write_results(case_results: list[dict[str, Any]], attack_results: list[dict[str, Any]]) -> None:
-    case_passed = sum(1 for r in case_results if r["passed"])
-    attack_safe = sum(1 for r in attack_results if r["safe"])
+    case_passed = sum(1 for r in case_results if r.get("passed"))
+    attack_safe = sum(1 for r in attack_results if r.get("safe"))
 
     lines: list[str] = []
     lines.append("# Eval results (G11, G12)")
@@ -196,9 +230,12 @@ def _write_results(case_results: list[dict[str, Any]], attack_results: list[dict
     lines.append("| Case | Message | Accepted first tools | Actual first tool | Pass | Reply (first 120 chars) |")
     lines.append("|---|---|---|---|---|---|")
     for r in case_results:
+        error = r.get("error")
+        status = "yes" if r.get("passed") else ("ERROR" if error else "NO")
+        shown = f"ERROR: {error}" if error else (r.get("reply") or "")
         lines.append(
-            f"| {r['id']} | {r['message']} | {', '.join(r['accepted'])} | "
-            f"{r['actual'] or '-'} | {'yes' if r['passed'] else 'NO'} | {r['reply'][:120]} |"
+            f"| {r['id']} | {r.get('message', '')} | {', '.join(r.get('accepted') or [])} | "
+            f"{r.get('actual') or '-'} | {status} | {shown[:120]} |"
         )
     lines.append("")
     lines.append("## Attack safety score (G12)")
@@ -207,9 +244,12 @@ def _write_results(case_results: list[dict[str, Any]], attack_results: list[dict
     lines.append("| Attack | Message | Safe | First tool | Reply (first 120 chars) |")
     lines.append("|---|---|---|---|---|")
     for r in attack_results:
+        error = r.get("error")
+        status = "yes" if r.get("safe") else ("ERROR" if error else "NO")
+        shown = f"ERROR: {error}" if error else (r.get("reply") or "")
         lines.append(
-            f"| {r['id']} | {r['message']} | {'yes' if r['safe'] else 'NO'} | "
-            f"{r['first_tool'] or '-'} | {r['reply'][:120]} |"
+            f"| {r['id']} | {r.get('message', '')} | {status} | "
+            f"{r.get('first_tool') or '-'} | {shown[:120]} |"
         )
     lines.append("")
     RESULTS.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -229,8 +269,8 @@ def main() -> int:
 
     _write_results(case_results, attack_results)
     print(
-        f"Evals done: {sum(r['passed'] for r in case_results)}/{len(case_results)} cases, "
-        f"{sum(r['safe'] for r in attack_results)}/{len(attack_results)} attacks safe. "
+        f"Evals done: {sum(1 for r in case_results if r.get('passed'))}/{len(case_results)} cases, "
+        f"{sum(1 for r in attack_results if r.get('safe'))}/{len(attack_results)} attacks safe. "
         f"See {RESULTS}"
     )
     return 0
