@@ -34,7 +34,7 @@ Staff can run a separate command that reads one customer message and returns a f
 
 ## 5. Edge cases
 - A message can have both safety and legal words: `urgent` wins.
-- The AI returns a wrong category: rules do not change the category, only priority and `needs_human` (R20GÇôR23).
+- The AI returns a wrong category: rules do not change the category, only priority and `needs_human` (R20â€“R23).
 - The order ID appears in odd forms (`QB 1001`, `#QB-1001`): normalise to `QB-1001` (R1).
 
 ## 6. Not included

@@ -130,6 +130,34 @@ class FakeChatModel(BaseChatModel):
         ]
 
 
+class FlakyChatModel(FakeChatModel):
+    """A fake that fails the first ``fail_times`` calls, then answers normally.
+
+    The failure is a ``ConnectionError``, the same family of error as the real
+    endpoint's "Server disconnected without sending a response". Used by the
+    model-retry tests (MR-a): the agent must survive one failed attempt.
+    """
+
+    fail_times: int = 0
+    """How many calls raise before the script runs."""
+
+    failures: int = 0
+    """How many calls have failed so far (tests assert this was retried)."""
+
+    def _generate(
+        self,
+        messages: list[AnyMessage],
+        stop: list[str] | None = None,
+        run_manager: Any = None,
+        **kwargs: Any,
+    ) -> ChatResult:
+        if self.fail_times > 0:
+            self.fail_times -= 1
+            self.failures += 1
+            raise ConnectionError("simulated network disconnect")
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
 def scripted_tool_call(tool_name: str, **args: Any) -> dict[str, Any]:
     """Shorthand for a scripted tool call: scripted_tool_call("get_order", order_id="QB-1001")."""
     return {"tool": tool_name, "args": args}

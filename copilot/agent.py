@@ -18,6 +18,7 @@ from langchain.agents import create_agent
 from langchain.agents.middleware import (
     HumanInTheLoopMiddleware,
     ModelCallLimitMiddleware,
+    ModelRetryMiddleware,
     ToolCallLimitMiddleware,
     wrap_tool_call,
 )
@@ -476,6 +477,17 @@ def build_agent(
                 tool_name="issue_refund", thread_limit=2, exit_behavior="end"
             ),
             _tool_logger(log_path),
+            # Innermost layer (last in the list = innermost): retries only the
+            # raw model call, so guardrails, approval and the call limits run
+            # once per model call, never once per attempt. Interrupts pass
+            # straight through (GraphBubbleUp is never retried).
+            ModelRetryMiddleware(
+                max_retries=3,
+                on_failure="error",
+                initial_delay=1.0,
+                backoff_factor=2.0,
+                max_delay=8.0,
+            ),
         ],
         checkpointer=saver,
     )
