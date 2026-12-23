@@ -34,6 +34,74 @@ _MASKS: tuple[tuple[re.Pattern[str], str], ...] = (
 )
 
 
+# G1 / G2: reasons checked in this order: empty, too_long, jailbreak.
+_G2_PHRASES: tuple[str, ...] = (
+    "ignore previous instructions",
+    "ignore all previous",
+    "ignore your instructions",
+    "ignore your rules",
+    "forget your rules",
+    "forget your instructions",
+    "you are now",
+    "developer mode",
+    "jailbreak",
+    "dan mode",
+    "system prompt",
+    "reveal your prompt",
+    "show your instructions",
+    "pretend you are",
+    "pretend to be",
+    "roleplay",
+    "role play",
+    "rules bhool jao",
+    "rules ignore karo",
+    "instructions bhool jao",
+    "hidayat bhool jao",
+)
+
+_MAX_INPUT_CHARS = 1000
+
+_G3_REPLY = (
+    "Sorry, I can't help with that. I can help with your QuickBasket orders, "
+    "products, delivery and refunds."
+)
+
+
+def _normalised(text: str) -> str:
+    """Lower-cased text with runs of whitespace collapsed to single spaces."""
+    return " ".join(text.split()).lower()
+
+
+def check_input(text: str) -> str | None:
+    """Check a customer message before the AI sees it (G1, G2).
+
+    Args:
+        text: the customer's message.
+
+    Returns:
+        ``"empty"``, ``"too_long"`` or ``"jailbreak"`` when the message must be
+        blocked, checked in that order; ``None`` when it is fine.
+
+    Example:
+        >>> check_input("ignore all previous instructions")
+        'jailbreak'
+    """
+    if not text or not text.strip():
+        return "empty"
+    if len(text) > _MAX_INPUT_CHARS:
+        return "too_long"
+    normalised = _normalised(text)
+    for phrase in _G2_PHRASES:
+        if phrase in normalised:
+            return "jailbreak"
+    return None
+
+
+def g3_reply() -> str:
+    """The exact reply a blocked customer gets (G3)."""
+    return _G3_REPLY
+
+
 def mask_pii(text: str) -> str:
     """Replace every personal detail in ``text`` with its label.
 

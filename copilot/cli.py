@@ -17,6 +17,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from langgraph.types import Command
+
 from copilot.agent import build_agent
 from copilot.config import get_model
 from copilot.logs import log_event, summarize_logs
@@ -50,37 +52,160 @@ def _text_of(message: Any) -> str:
     return str(content).strip()
 
 
-def _ask(agent: Any, text: str, thread_id: str, write: Callable[[str], None]) -> str:
+def _find_interrupt(updates: list[Any]) -> Any | None:
+    """Return the HITL interrupt hidden inside a stream's updates, if any."""
+    for update in updates:
+        if not isinstance(update, dict):
+            continue
+        interrupt = update.get("__interrupt__")
+        if interrupt:
+            return interrupt[0]
+    return None
+
+
+def _refund_details(interrupt: Any) -> dict[str, str] | None:
+    """The ``issue_refund`` details a human must approve or reject (G8)."""
+    for action_request in (interrupt.value or {}).get("action_requests", []):
+        if action_request.get("name") == "issue_refund":
+            args = action_request.get("args", {}) or {}
+            return {
+                "order_id": str(args.get("order_id", "")),
+                "sku": str(args.get("sku", "")),
+                "reason": str(args.get("reason", "")),
+            }
+    return None
+
+
+def _text_of_updates(updates: list[Any]) -> str:
+    """The last plain-text AI message produced while the agent worked (R27)."""
+    reply = ""
+    for update in updates:
+        if not isinstance(update, dict):
+            continue
+        for node_state in update.values():
+            messages: Any = None
+            if isinstance(node_state, dict):
+                messages = node_state.get("messages")
+            elif isinstance(node_state, list):
+                messages = node_state
+            if not messages:
+                continue
+            for message in messages:
+                if getattr(message, "type", "") != "ai":
+                    continue
+                tool_calls = getattr(message, "tool_calls", None) or []
+                if tool_calls:
+                    continue
+                text = _text_of(message)
+                if text:
+                    reply = text
+    return reply
+
+
+def _ask(
+    agent: Any,
+    text: str,
+    thread_id: str,
+    write: Callable[[str], None],
+    input_fn: Callable[[str], str] = input,
+    log_path: str | Path = DEFAULT_LOG,
+) -> str:
     """Send one message and show the tool steps while the agent works (R27).
 
-    Args:
-        agent: the agent from ``build_agent``.
-        text: what staff typed.
-        thread_id: the chat this message belongs to (R26).
-        write: shows one line to staff.
-
-    Returns:
-        The agent's final reply, printed by the caller only after the run has
-        finished (the output check of Feature 3 needs the whole reply first).
+    If the agent pauses for a refund approval (G8), the staff member is shown
+    the details and asked to approve or reject; the decision is logged (L6)
+    and the run is resumed. The reply is returned only after the whole run -
+    including every safety check - has finished.
     """
-    reply = ""
     config = {"configurable": {"thread_id": thread_id}}
-    updates = agent.stream({"messages": [("human", text)]}, config=config, stream_mode="updates")
+    resume_command: Command | None = None
+
+    while True:
+        if resume_command is None:
+            updates = list(
+                agent.stream(
+                    {"messages": [("human", text)]},
+                    config=config,
+                    stream_mode="updates",
+                )
+            )
+            for call in _tool_calls_in(updates):
+                write(f"  ... using {call.get('name', 'a tool')}")
+            reply = _text_of_updates(updates)
+        else:
+            result = agent.invoke(resume_command, config=config, version="v2")
+            resume_command = None
+            updates = _updates_from(result)
+            reply = _text_of_updates(updates)
+
+        interrupt = _find_interrupt(updates)
+        # After a resume the graph may interrupt again (another refund request);
+        # GraphOutput carries those in .interrupts, handled on the next loop.
+        if interrupt is None and resume_command is not None:
+            interrupts = getattr(result, "interrupts", None) or ()
+            if interrupts:
+                interrupt = interrupts[0]
+        if interrupt is None:
+            return reply or ""
+
+        # G8: the agent pauses before issue_refund. Show the details, ask staff.
+        details = _refund_details(interrupt)
+        if details is None:
+            # An interrupt we don't know how to handle: stop politely.
+            return "I'm sorry, I need a decision I cannot process here."
+
+        write(
+            "Refund awaiting your approval: "
+            f"order {details['order_id']}, item {details['sku']}, "
+            f"reason: {details['reason']}."
+        )
+        decision_input = (input_fn("Approve or reject? ") or "").strip().lower()
+        if decision_input.startswith("reject"):
+            decision = {"type": "reject", "message": decision_input[len("reject"):].strip() or "not approved"}
+            reason = decision["message"]
+            write("Refund rejected. I'll explain that to the customer.")
+        else:
+            decision = {"type": "approve"}
+            reason = "staff approved"
+            write("Refund approved.")
+
+        log_event(
+            log_path,
+            "approval",
+            tool="issue_refund",
+            decision=decision["type"],
+            reason=reason,
+            thread_id=thread_id,
+        )
+        resume_command = Command(resume={"decisions": [decision]})
+
+
+def _tool_calls_in(updates: list[Any]) -> list[dict[str, Any]]:
+    """The tool calls the agent asked to run, in order (R27 tool steps)."""
+    calls: list[dict[str, Any]] = []
     for update in updates:
+        if not isinstance(update, dict):
+            continue
         for node_state in update.values():
             if not isinstance(node_state, dict):
                 continue
             for message in node_state.get("messages", []):
                 if getattr(message, "type", "") != "ai":
                     continue
-                tool_calls = getattr(message, "tool_calls", None) or []
-                for call in tool_calls:
-                    write(f"  ... using {call.get('name', 'a tool')}")
-                if not tool_calls:
-                    text_reply = _text_of(message)
-                    if text_reply:
-                        reply = text_reply
-    return reply
+                for call in getattr(message, "tool_calls", None) or []:
+                    calls.append(call)
+    return calls
+
+
+def _updates_from(result: Any) -> list[Any]:
+    """Treat a resumed run's result as a single update list for reply extraction."""
+    if isinstance(result, dict):
+        return [result]
+    # GraphOutput from langgraph: .value holds the state dict.
+    value = getattr(result, "value", None)
+    if isinstance(value, dict):
+        return [value]
+    return []
 
 
 def chat(
@@ -126,7 +251,7 @@ def chat(
             break
 
         log_event(log_path, "message_in", text=text, thread_id=thread_id, chars=len(text))
-        reply = _ask(agent, text, thread_id, write)
+        reply = _ask(agent, text, thread_id, write, input_fn=input_fn, log_path=log_path)
         log_event(log_path, "message_out", text=reply, thread_id=thread_id)
         write(f"Copilot> {reply}")
 
