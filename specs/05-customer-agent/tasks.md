@@ -8,8 +8,8 @@
 
 - [x] 1 (A1, A4): write `test_A1a_check_login_accepts_the_right_digits` and `test_A4a_exactly_the_eight_tools` in `tests/test_customer_agent.py` (real `data/customers.json`, C-101 + `4567`) | Files: tests/test_customer_agent.py | Done when: both fail (no `copilot.customer_agent` yet), the other 152 tests still pass
 - [x] 2 (A5, A6, A7): add `test_A5a`, `test_A5b`, `test_A6a`, `test_A7a` (scripted model, in-memory index, same `chat_id` for two customers) | Files: tests/test_customer_agent.py | Done when: they fail red, suite still collects
-- [ ] 3 (A1, A2, A8, A10): start `tests/test_api.py` with `test_A1b`, `test_A2a`, `test_A2b`, `test_A2c`, `test_A8a`, `test_A10a` (`TestClient(create_app(...fakes...))`) | Files: tests/test_api.py | Done when: they fail red, no other test breaks
-- [ ] 4 (A3, A9, A11, A12): add `test_A3a`, `test_A9a`, `test_A11a`, `test_A12a` (session vs message, sources+ticket, broken search, log file in `tmp_path`) | Files: tests/test_api.py | Done when: all 16 Feature 5 tests are red, Phase 1 still green
+- [x] 3 (A1, A2, A8, A10): start `tests/test_api.py` with `test_A1b`, `test_A2a`, `test_A2b`, `test_A2c`, `test_A8a`, `test_A10a` (`TestClient(create_app(...fakes...))`) | Files: tests/test_api.py | Done when: they fail red, no other test breaks
+- [x] 4 (A3, A9, A11, A12): add `test_A3a`, `test_A9a`, `test_A11a`, `test_A12a` (session vs message, sources+ticket, broken search, log file in `tmp_path`) | Files: tests/test_api.py | Done when: all 16 Feature 5 tests are red, Phase 1 still green
 
 ## Then code (green)
 
