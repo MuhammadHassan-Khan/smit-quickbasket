@@ -1,10 +1,7 @@
-"""Knowledge base tests: rules K1 to K4 (TECH-REQUIREMENTS-PHASE-2 section 4).
+"""Knowledge base tests: rules K1 to K8 (TECH-REQUIREMENTS-PHASE-2 section 4).
 
 They never call Gemini or any cloud: the pages come from the real help folder,
 the embeddings are LangChain's fakes and the vector store is in-memory Qdrant.
-The remaining rules (K5 to K8) arrive in the next task of
-specs/04-knowledge-base/tasks.md.
-
 The imports from copilot.knowledge sit inside each test on purpose: until the
 code task runs the module does not exist, and every test must fail on its own
 instead of breaking the collection of the whole suite.
@@ -209,3 +206,143 @@ def test_K4b_local_folder_works_without_cloud(monkeypatch, tmp_path) -> None:
     assert found["found"] is True
     # and the data really sits in the folder, not in memory
     assert (tmp_path / "qdrant_data").exists()
+
+
+# --- K5: the rebuild command ----------------------------------------------
+def test_K5a_rebuild_prints_page_and_chunk_counts(capsys) -> None:
+    """K5-a: the rebuild command prints the number of pages and chunks."""
+    from copilot.cli import rebuild_index_command
+    from tests.fakes import fake_embeddings
+
+    code = rebuild_index_command(
+        embeddings=fake_embeddings(),
+        client=memory_qdrant(),
+        folder=HELP_FOLDER,
+    )
+
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "pages: 20" in out
+    assert "chunks: 0" not in out
+    assert "chunks: " in out
+
+
+def test_K5b_rebuild_twice_gives_same_counts() -> None:
+    """K5-b: rebuilding over an existing index gives identical counts, no duplicates."""
+    from copilot.knowledge import build_index
+
+    client = memory_qdrant()
+    first = build_index(client, _RecordingEmbeddings(), folder=HELP_FOLDER)
+    second = build_index(client, _RecordingEmbeddings(), folder=HELP_FOLDER)
+
+    assert first == second
+    assert first["pages"] == 20
+
+
+# --- K6: at most 3 results, best first -------------------------------------
+def test_K6a_search_returns_best_chunk_first_with_source() -> None:
+    """K6-a: the best chunk comes first with text, source, file and score."""
+    from copilot.knowledge import HelpSearch, build_index
+
+    client = memory_qdrant()
+    build_index(client, _RecordingEmbeddings(), folder=HELP_FOLDER)
+
+    found = HelpSearch(client, _RecordingEmbeddings()).search(
+        "The delivery fee is Rs 150 per order. Delivery is free when the items "
+        "in your order cost Rs 5,000 or more."
+    )
+
+    assert found["found"] is True
+    best = found["results"][0]
+    assert set(best) == {"text", "source", "file", "score"}
+    assert best["source"] == "Delivery times and fees › Delivery fee"
+    assert "Rs 150" in best["text"]
+    scores = [r["score"] for r in found["results"]]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_K6b_search_returns_at_most_three(tmp_path) -> None:
+    """K6-b: even with five equally good chunks, only the best three come back."""
+    from copilot.knowledge import HelpSearch, build_index
+
+    body = "Identical words about delivery fees in every duplicate page."
+    for i in range(5):
+        (tmp_path / f"{i}-duplicate.md").write_text(
+            f"# Duplicate {i}\n\n## Same section\n{body}\n", encoding="utf-8"
+        )
+
+    client = memory_qdrant()
+    build_index(client, _RecordingEmbeddings(), folder=str(tmp_path))
+    found = HelpSearch(client, _RecordingEmbeddings()).search(body)
+
+    assert found["found"] is True
+    assert len(found["results"]) == 3
+
+
+# --- K7: the cutoff --------------------------------------------------------
+def test_K7a_score_at_cutoff_is_found() -> None:
+    """K7-a: a score exactly at the cutoff is still found — only below it is not."""
+    from copilot.knowledge import HelpSearch, build_index
+
+    client = memory_qdrant()
+    build_index(client, _RecordingEmbeddings(), folder=HELP_FOLDER)
+    text = "Only delivered orders can get a refund, one item line at a time."
+
+    best = HelpSearch(client, _RecordingEmbeddings(), min_score=0.0).search(text)
+    cutoff = best["results"][0]["score"]
+
+    at_cutoff = HelpSearch(client, _RecordingEmbeddings(), min_score=cutoff).search(text)
+    assert at_cutoff["found"] is True
+    assert at_cutoff["results"]
+
+
+def test_K7b_score_below_cutoff_is_not_found() -> None:
+    """K7-b: a best score below the cutoff gives 'not found' and empty results."""
+    from copilot.knowledge import HelpSearch, build_index
+
+    client = memory_qdrant()
+    build_index(client, _RecordingEmbeddings(), folder=HELP_FOLDER)
+    text = "Only delivered orders can get a refund, one item line at a time."
+
+    best = HelpSearch(client, _RecordingEmbeddings(), min_score=0.0).search(text)
+    cutoff = best["results"][0]["score"]
+
+    below = HelpSearch(client, _RecordingEmbeddings(), min_score=cutoff + 0.000001).search(text)
+    assert below["found"] is False
+    assert below["results"] == []
+    assert below["error"] is None
+
+
+def test_K7c_question_not_in_help_center_is_not_found() -> None:
+    """K7-c: 'Do you have a shop in Lahore?' is not in any page: not found, no weak page."""
+    from copilot.knowledge import HelpSearch, build_index
+
+    client = memory_qdrant()
+    build_index(client, _RecordingEmbeddings(), folder=HELP_FOLDER)
+
+    found = HelpSearch(client, _RecordingEmbeddings()).search("Do you have a shop in Lahore?")
+
+    assert found["found"] is False
+    assert found["results"] == []
+    assert found["error"] is None
+
+
+# --- K8: an unreachable help center ----------------------------------------
+class _BrokenStorage:
+    """A vector store that is down: any call raises, like a paused cloud."""
+
+    def query(self, **kwargs: object) -> object:
+        raise ConnectionError("storage is down")
+
+
+def test_K8a_unreachable_storage_is_a_clear_error() -> None:
+    """K8-a: a dead store gives a clear 'cannot be reached' answer, never a crash."""
+    from copilot.knowledge import HelpSearch
+    from tests.fakes import fake_embeddings
+
+    found = HelpSearch(_BrokenStorage(), fake_embeddings()).search("How much is delivery?")
+
+    assert found["found"] is False
+    assert found["results"] == []
+    assert found["error"] is not None
+    assert "cannot be reached" in found["error"].lower()
