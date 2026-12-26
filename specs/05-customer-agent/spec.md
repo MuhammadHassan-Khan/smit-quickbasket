@@ -51,7 +51,7 @@ The website customer chats with an assistant that answers help questions from th
 - A5-a: Given the question "Can I pay with card?", when the help search found the payment page, then the reply names its source (starts from / contains "From:" and the page title).
 - A5-b: Given the question "Do you have a shop in Lahore?" and a "not found" search, when the assistant replies, then it says the answer was not found and offers a ticket — no invented shop, no guessed policy.
 - A6-a: Given customer `C-101` chat `chat-1` with an earlier message, when `C-102` sends a message with the same `chat-1`, then `C-102`'s answer contains nothing from `C-101`'s chat; two chats of the same customer share nothing either.
-- A7-a: Given the session of `C-105`, when they ask "What is in QB-1003?" (Sana's order), then the answer is word-for-word the same as for "What is in QB-9999?" — the not-found answer.
+- A7-a: Given the session of `C-105`, when they ask "What is in QB-1003?" (Sana's order), then the answer is the not-found answer, word-for-word the same as for "QB-9999" apart from the order ID the customer typed — no owner, no items, no status ever appear.
 - A8-a: Given the backend, when the five endpoints are called as documented, then: health returns `{"status": "ok"}`, login returns token/customer_id/name, logout kills the token, chat returns chat_id/reply/sources/ticket, my-tickets returns the customer's own tickets only.
 - A9-a: Given a chat message in which the assistant used `search_help` and created a ticket, when the answer comes back, then it holds the reply text, the source strings of that message's search, and the ticket with number and status.
 - A10-a: Given the website address in the settings, when the browser calls the backend from that address, then the reply allows it (CORS header); from any other address the browser is not allowed.
@@ -78,3 +78,4 @@ The website customer chats with an assistant that answers help questions from th
 
 ## 8. Change log
 - v1 (2026-12-26): first version, written from CLIENT-BRIEF-PHASE-2.md A1 to A12 and TECH-REQUIREMENTS-PHASE-2.md sections 4 to 7.
+- v2 (2026-12-26): A7-a sharpened — the not-found message echoes the ID the customer typed (contract wording "No order found with ID X."), so "the same answer" means identical apart from that ID, with no owner, items or status. Nothing else changed.

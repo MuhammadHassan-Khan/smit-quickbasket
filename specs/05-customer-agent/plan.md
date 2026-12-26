@@ -104,7 +104,7 @@ Fakes everywhere: `ScriptedChatModel` (Phase 1), real `data/customers.json`, `St
 | `test_A11a_broken_search_gives_an_apology_not_a_crash` | A11-a | tests/test_api.py |
 | `test_A12a_logs_carry_customer_id_and_never_a_token` | A12-a | tests/test_api.py |
 
-16 tests for a minimum of 10. `A7-a` is asserted at tool level (both calls return byte-identical text — the guarantee the model cannot break) plus the scripted path. `A5-b` checks the instructions carry the never-guess rule and that the not-found search result reaches the reply without any page title as an answer.
+16 tests for a minimum of 10. `A7-a` is asserted at tool level (both answers identical apart from the order ID the customer typed — the guarantee the model cannot break) plus the scripted path. `A5-b` checks the instructions carry the never-guess rule and that the not-found search result reaches the reply without any page title as an answer.
 
 ## 7. Risks
 - **LangChain 1.x context API:** tools must read `runtime.context.customer_id` exactly as the official docs show (`docs.langchain.com`, not old tutorials). Watch: any test where the tool input could carry a customer ID.
