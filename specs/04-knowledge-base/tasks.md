@@ -20,8 +20,8 @@
 
 ## Try it by hand (no AI)
 
-- [ ] 9 (K5, K6, K7): rebuild twice → same counts; search "How much is the delivery fee?" → delivery fee section first with source and score; search "doodh kharab tha, wapas kar sakte hain?" → a fresh-items refund page; search "Do you have a shop in Lahore?" → not found | Files: none | Done when: every result matches the spec
+- [x] 9 (K5, K6, K7): rebuild twice → same counts; search "How much is the delivery fee?" → delivery fee section first with source and score; search "doodh kharab tha, wapas kar sakte hain?" → a fresh-items refund page; search "Do you have a shop in Lahore?" → not found | Files: none | Done when: every result matches the spec
 
 ## Last
 
-- [ ] 10: run `python -m pytest -q`, paste the result, set the spec status to Done | Done when: all tests are green (Phase 1 too), plan/spec/tasks match the code
+- [x] 10: run `python -m pytest -q`, paste the result, set the spec status to Done | Done when: all tests are green (Phase 1 too), plan/spec/tasks match the code
