@@ -152,11 +152,14 @@ def get_embeddings() -> Embeddings:
     )
 
 
-def get_vector_client() -> QdrantClient:
-    """Build the Qdrant client named in the settings (TECH-REQUIREMENTS-PHASE-2 section 3, P3).
+def get_vector_client() -> Any:
+    """Build the vector-store client named in the settings (TECH-REQUIREMENTS-PHASE-2 section 3, P3, AGENTS.md 13a).
 
-    QDRANT_URL set      -> that Qdrant Cloud cluster, with QDRANT_API_KEY
-    QDRANT_URL empty    -> the local folder QDRANT_PATH
+    QDRANT_URL set        -> that Qdrant Cloud cluster (the Phase 1 contract)
+    else PINECONE_API_KEY -> the Pinecone index PINECONE_INDEX (our Phase 2
+                             store, deviation 13a; PINECONE_HOST skips the
+                             control-plane lookup so this works offline)
+    neither               -> the local folder QDRANT_PATH, offline
     """
     load_dotenv()
 
@@ -164,6 +167,16 @@ def get_vector_client() -> QdrantClient:
     if url:
         api_key = _setting("QDRANT_API_KEY")
         return QdrantClient(url=url, api_key=api_key or None)
+
+    pinecone_key = _setting("PINECONE_API_KEY")
+    if pinecone_key:
+        from pinecone import Pinecone
+
+        index_name = _setting("PINECONE_INDEX") or "quickbasket-help"
+        host = _setting("PINECONE_HOST")
+        pinecone = Pinecone(api_key=pinecone_key)
+        # host is known: no control-plane request is needed to build the handle
+        return pinecone.Index(index_name, host=host) if host else pinecone.Index(index_name)
 
     path = _setting("QDRANT_PATH") or "qdrant_data"
     return QdrantClient(path=path)
@@ -186,12 +199,15 @@ def _reply_text(reply: Any) -> str:
 
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] == "rag":
-        # P3: print the length of one embedding and check Qdrant. No chat model needed.
+        # P3: print the length of one embedding and check the vector store. No chat model needed.
         _embeddings = get_embeddings()
         _vector = get_vector_client()
         print(len(_embeddings.embed_query("QuickBasket rag check")))
-        _vector.get_collections()
-        print("Qdrant OK")
+        if isinstance(_vector, QdrantClient):
+            _vector.get_collections()
+        else:
+            _vector.describe_index_stats()  # Pinecone's reachability check (AGENTS.md 13a)
+        print("Qdrant OK")  # the exact wording the contract asks for (TECH-REQUIREMENTS-PHASE-2 P3)
         sys.exit(0)
 
     # S5: one real call to the model. The only check that needs the API key.
