@@ -34,6 +34,7 @@ def test_P2_env_example_lists_every_phase2_setting() -> None:
     # The Phase 2 vector store is Pinecone (AGENTS.md 13a).
     assert example["PINECONE_API_KEY"] == ""
     assert example["PINECONE_INDEX"] == "quickbasket-help"
+    assert example["PINECONE_HOST"] == ""
     # The Phase 1 settings are still there.
     assert example["STORE_TODAY"] == "2026-12-21"
 
@@ -78,6 +79,7 @@ def test_P3_vector_client_uses_the_local_folder_when_url_is_empty(monkeypatch, t
     monkeypatch.setattr(config, "load_dotenv", lambda: None)
     monkeypatch.setenv("QDRANT_URL", "")
     monkeypatch.setenv("QDRANT_API_KEY", "")
+    monkeypatch.setenv("PINECONE_API_KEY", "")  # no cloud configured at all
     monkeypatch.setenv("QDRANT_PATH", str(tmp_path / "qdrant_data"))
 
     client = get_vector_client()
@@ -96,6 +98,27 @@ def test_P3_vector_client_uses_the_url_when_it_is_set(monkeypatch, tmp_path) -> 
 
     get_vector_client()
 
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_P3_vector_client_uses_pinecone_when_the_key_is_set(monkeypatch, tmp_path) -> None:
+    """With PINECONE_API_KEY (and no QDRANT_URL), a Pinecone handle is built — no network, no folder.
+
+    AGENTS.md 13a: the deviation from the Qdrant contract, checked offline.
+    """
+    import copilot.config as config
+    from qdrant_client import QdrantClient
+
+    monkeypatch.setattr(config, "load_dotenv", lambda: None)
+    monkeypatch.setenv("QDRANT_URL", "")
+    monkeypatch.setenv("PINECONE_API_KEY", "test-key-not-real")
+    monkeypatch.setenv("PINECONE_INDEX", "quickbasket-help")
+    monkeypatch.setenv("PINECONE_HOST", "quickbasket-help-test.svc.pinecone.io")
+    monkeypatch.setenv("QDRANT_PATH", str(tmp_path / "never_used"))
+
+    client = get_vector_client()
+
+    assert not isinstance(client, QdrantClient)
     assert list(tmp_path.iterdir()) == []
 
 

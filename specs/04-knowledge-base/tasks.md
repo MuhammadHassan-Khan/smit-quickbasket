@@ -12,11 +12,11 @@
 
 ## Then code (green)
 
-- [ ] 4 (K1, K2): `load_help_pages` + `split_pages` in `copilot/knowledge.py` | Files: copilot/knowledge.py | Done when: tasks 1's tests pass
-- [ ] 5 (K3, K4, 13a): private `_upsert`/`_query` branch, `build_index`, and `get_vector_client()` returning Pinecone when `PINECONE_API_KEY` is set (add `PINECONE_HOST` to `.env.example` + `.env`); update the two P3 setup tests | Files: copilot/knowledge.py, copilot/config.py, .env.example, tests/test_setup_phase2.py | Done when: tasks 2's tests pass, updated P3 tests pass, `git status` shows no `.env`
-- [ ] 6 (K5): `build_index` counting + `rebuild-index` command in `copilot/cli.py` | Files: copilot/cli.py | Done when: task 3's K5 tests pass; by hand `python -m copilot.cli rebuild-index` prints `pages: 20, chunks: N` twice with identical numbers
-- [ ] 7 (K6, K7, K8): `HelpSearch` with cutoff, ≤3 results, clear error + `search` CLI command (reads `MIN_SCORE`) | Files: copilot/knowledge.py, copilot/cli.py | Done when: K6/K7/K8 tests pass and the three try-it searches behave as the spec says
-- [ ] 8 (K4, 13a): confirm production path by hand with real settings: `python -m copilot.config rag` prints 768 and a working check, index reachable with the key in `.env` | Files: none (`.env` only) | Done when: the command succeeds with Wi-Fi on and `git status` is clean of `.env`, `db/`, `qdrant_data/`
+- [x] 4 (K1, K2): `load_help_pages` + `split_pages` in `copilot/knowledge.py` | Files: copilot/knowledge.py | Done when: tasks 1's tests pass
+- [x] 5 (K3, K4, 13a): private `_upsert`/`_query` branch, `build_index`, and `get_vector_client()` returning Pinecone when `PINECONE_API_KEY` is set (add `PINECONE_HOST` to `.env.example` + `.env`); update the two P3 setup tests | Files: copilot/knowledge.py, copilot/config.py, .env.example, tests/test_setup_phase2.py | Done when: tasks 2's tests pass, updated P3 tests pass, `git status` shows no `.env`
+- [x] 6 (K5): `build_index` counting + `rebuild-index` command in `copilot/cli.py` | Files: copilot/cli.py | Done when: task 3's K5 tests pass; by hand `python -m copilot.cli rebuild-index` prints `pages: 20, chunks: N` twice with identical numbers
+- [x] 7 (K6, K7, K8): `HelpSearch` with cutoff, ≤3 results, clear error + `search` CLI command (reads `MIN_SCORE`) | Files: copilot/knowledge.py, copilot/cli.py | Done when: K6/K7/K8 tests pass and the three try-it searches behave as the spec says
+- [x] 8 (K4, 13a): confirm production path by hand with real settings: `python -m copilot.config rag` prints 768 and a working check, index reachable with the key in `.env` | Files: none (`.env` only) | Done when: the command succeeds with Wi-Fi on and `git status` is clean of `.env`, `db/`, `qdrant_data/`
 
 ## Try it by hand (no AI)
 

@@ -179,7 +179,8 @@ def test_K4a_built_chunks_are_found_again() -> None:
     assert counts["chunks"] > 0
 
     again = HelpSearch(client, _RecordingEmbeddings()).search(
-        "Only delivered orders can get a refund, one item line at a time."
+        "Only delivered orders can get a refund, one item line at a time. "
+        "Each item line can be refunded only once."
     )
     assert again["found"] is True
     assert again["results"][0]["file"] == "07-refund-policy.md"
@@ -201,7 +202,8 @@ def test_K4b_local_folder_works_without_cloud(monkeypatch, tmp_path) -> None:
 
     assert counts["pages"] == 20
     found = HelpSearch(client, _RecordingEmbeddings()).search(
-        "The delivery fee is Rs 150 per order."
+        "The delivery fee is Rs 150 per order. Delivery is free when the items "
+        "in your order cost Rs 5,000 or more."
     )
     assert found["found"] is True
     # and the data really sits in the folder, not in memory

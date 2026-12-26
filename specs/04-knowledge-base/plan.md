@@ -92,7 +92,7 @@ All in `tests/test_knowledge.py` with `fake_embeddings()` and `memory_qdrant()` 
 Limit tests sit at, below and above the boundary: 799 / 800 / 801 characters (K2), score 0.60 / 0.59 (K7).
 
 ## 7. Risks
-- **Score scale:** Pinecone cosine scores are not identical to Qdrant's; `MIN_SCORE=0.6` starts as the given default and gets tuned with E1 in Feature 8. Watch: search saying "not found" for good questions.
+- **Score scale:** Pinecone cosine scores are not identical to Qdrant's; `MIN_SCORE=0.6` was the given default and is tuned in the local `.env` (now `0.7`, after the real scores: the Lahore question peaked at 0.68, good answers at 0.71+). `.env.example` keeps the given 0.6. Feature 8 re-tunes it with E1. Watch: search saying "not found" for good questions.
 - **Offline construction:** `Pinecone.Index(name, host=…)` must not hit the network, or the setup tests break. Watch: the updated P3 test fails with the Wi-Fi off — then the client is built lazily instead.
 - **Fake-embedding scores:** exact text scores ≈ 1, unrelated text scores low — if a K7 boundary test is flaky, check the fake's output before touching the cutoff.
 - **Rate limits:** rebuilding with real Gemini embeddings can 429; only "try it" and evals use real keys, tests never do.

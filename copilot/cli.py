@@ -3,6 +3,8 @@
     python -m copilot.cli chat          the chat: `new` = new chat, `exit` = stop
     python -m copilot.cli logs          the summary of the log (L7)
     python -m copilot.cli logs --last 20   the last 20 lines, easy to read (L8)
+    python -m copilot.cli rebuild-index    rebuild the help index (K5)
+    python -m copilot.cli search "question"  search the help center (K6, K7)
 
 While the agent works, the chat shows which tools it is using; the reply is
 printed only after the run has finished, because Feature 3 must check the
@@ -12,6 +14,7 @@ whole reply before anyone sees it (R27).
 from __future__ import annotations
 
 import json
+import os
 import sys
 import uuid
 from pathlib import Path
@@ -319,6 +322,88 @@ def triage_command(
     return 0
 
 
+def rebuild_index_command(
+    *,
+    write: Callable[[str], None] = print,
+    embeddings: Any | None = None,
+    client: Any | None = None,
+    folder: str | Path = "data/help",
+) -> int:
+    """Throw the help index away and build it again from the pages (K5).
+
+    Args:
+        write: shows one line to staff.
+        embeddings: the embedding model. None means ``get_embeddings()``.
+        client: the vector store. None means ``get_vector_client()``.
+        folder: the help pages folder.
+
+    Returns:
+        0 when the counts were printed, 1 when the store could not be reached.
+    """
+    from copilot.config import get_embeddings, get_vector_client
+    from copilot.knowledge import build_index
+
+    chosen_embeddings = embeddings if embeddings is not None else get_embeddings()
+    chosen_client = client if client is not None else get_vector_client()
+    try:
+        counts = build_index(chosen_client, chosen_embeddings, folder=folder)
+    except Exception as exc:
+        write(f"The help center cannot be reached: {exc}")
+        return 1
+    write(f"pages: {counts['pages']}, chunks: {counts['chunks']}")
+    return 0
+
+
+def search_command(
+    question: str,
+    *,
+    write: Callable[[str], None] = print,
+    embeddings: Any | None = None,
+    client: Any | None = None,
+    min_score: float | None = None,
+) -> int:
+    """Search the help center from the terminal (K6, K7, K8).
+
+    Args:
+        question: what to look for.
+        write: shows the results to staff.
+        embeddings: the embedding model. None means ``get_embeddings()``.
+        client: the vector store. None means ``get_vector_client()``.
+        min_score: the cutoff. None means the MIN_SCORE setting (default 0.6).
+
+    Returns:
+        0 when the answer was shown (found or "not found"), 1 when the store
+        could not be reached, 2 when MIN_SCORE is not a number.
+    """
+    from copilot.config import get_embeddings, get_vector_client
+    from copilot.knowledge import HelpSearch
+
+    chosen_embeddings = embeddings if embeddings is not None else get_embeddings()
+    chosen_client = client if client is not None else get_vector_client()
+
+    cutoff = min_score
+    if cutoff is None:
+        # the constructors above load .env, so MIN_SCORE is in the environment now
+        raw = (os.environ.get("MIN_SCORE") or "").strip()
+        try:
+            cutoff = float(raw) if raw else 0.6
+        except ValueError:
+            write(f"MIN_SCORE must be a number (got {raw!r}). Use 0.6.")
+            return 2
+
+    found = HelpSearch(chosen_client, chosen_embeddings, min_score=cutoff).search(question)
+
+    if found["error"]:
+        write(found["error"])
+        return 1
+    if not found["found"]:
+        write("not found")
+        return 0
+    for result in found["results"]:
+        write(f"[{result['score']:.2f}] {result['source']} — {result['text']}")
+    return 0
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -343,13 +428,25 @@ def main(
     """
     args = list(sys.argv[1:] if argv is None else argv)
     if not args:
-        write("Usage: python -m copilot.cli {chat | logs [--last N] | triage \"message\"}")
+        write(
+            "Usage: python -m copilot.cli "
+            "{chat | logs [--last N] | triage \"message\" | rebuild-index | search \"question\"}"
+        )
         return 2
 
     command = args[0]
     if command == "chat":
         chat(input_fn=input_fn, write=write, model=model, store=store, log_path=log_path)
         return 0
+
+    if command == "rebuild-index":
+        return rebuild_index_command(write=write)
+
+    if command == "search":
+        if len(args) < 2:
+            write('search needs a question, for example search "How much is delivery?"')
+            return 2
+        return search_command(" ".join(args[1:]), write=write)
 
     if command == "logs":
         if "--last" in args:
@@ -373,7 +470,7 @@ def main(
             return 2
         return triage_command(args[1], write=write, model=model)
 
-    write(f"Unknown command: {command!r}. Use chat, logs or triage.")
+    write(f"Unknown command: {command!r}. Use chat, logs, triage, rebuild-index or search.")
     return 2
 
 
