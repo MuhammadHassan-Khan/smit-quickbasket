@@ -23,11 +23,23 @@ from __future__ import annotations
 from typing import Any, Callable, Sequence, Union
 
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.embeddings import DeterministicFakeEmbedding
 from langchain_core.messages import AIMessage, AnyMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from pydantic import ConfigDict, Field
+from qdrant_client import QdrantClient
 
 Reply = Union[str, dict[str, Any], Callable[[list[AnyMessage]], "str | dict[str, Any]"]]
+
+
+def fake_embeddings() -> DeterministicFakeEmbedding:
+    """LangChain's deterministic fake embeddings: same text, same 64 numbers (P4)."""
+    return DeterministicFakeEmbedding(size=64)
+
+
+def memory_qdrant() -> QdrantClient:
+    """A Qdrant client that lives only in memory: no folder, no network, gone after the test (P4)."""
+    return QdrantClient(":memory:")
 
 
 def _make_ai_message(reply: str | dict[str, Any], index: int) -> AIMessage:
