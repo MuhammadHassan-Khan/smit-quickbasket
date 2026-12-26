@@ -14,6 +14,9 @@ from dotenv import load_dotenv
 from langchain.chat_models import init_chat_model
 from langchain_core.rate_limiters import InMemoryRateLimiter
 from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.embeddings import Embeddings
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
+from qdrant_client import QdrantClient
 
 _DEFAULT_REQUESTS_PER_MINUTE = 6
 
@@ -96,6 +99,76 @@ def get_model() -> BaseChatModel:
         )
 
 
+def get_embeddings() -> Embeddings:
+    """Build the embedding model named in .env (TECH-REQUIREMENTS-PHASE-2 section 3, P3).
+
+    Settings used:
+      EMBEDDING_MODEL   e.g. gemini-embedding-001
+      EMBEDDING_DIM     numbers per embedding (768 for Gemini, 384 for FastEmbed)
+      GOOGLE_API_KEY    the same free key as the chat model (never in code)
+
+    The same model must embed the help pages and every question, or the
+    numbers do not match. No task_type is set: LangChain already marks
+    pages and questions correctly.
+    """
+    load_dotenv()
+
+    api_key = _setting("GOOGLE_API_KEY")
+    if not api_key:
+        sys.exit(
+            "GOOGLE_API_KEY is missing. Copy .env.example to .env and paste your free "
+            "key from https://aistudio.google.com (Get API key)."
+        )
+
+    model_name = _setting("EMBEDDING_MODEL")
+    if not model_name:
+        sys.exit(
+            "EMBEDDING_MODEL is missing. Copy .env.example to .env and set the exact "
+            "embedding model name, for example: gemini-embedding-001"
+        )
+
+    # shortcut: the FastEmbed backup is not set up yet, add it when the lead asks for it
+    if model_name.startswith("fastembed:"):
+        sys.exit(
+            "The FastEmbed backup is not set up yet. Use EMBEDDING_MODEL="
+            "gemini-embedding-001 or ask your lead."
+        )
+
+    raw_dim = _setting("EMBEDDING_DIM")
+    try:
+        dimension = int(raw_dim)
+        if dimension <= 0:
+            raise ValueError
+    except ValueError:
+        sys.exit(
+            f"EMBEDDING_DIM must be a positive number (got {raw_dim!r}). "
+            "Use 768 for Gemini, 384 for FastEmbed."
+        )
+
+    return GoogleGenerativeAIEmbeddings(
+        model=model_name,
+        google_api_key=api_key,
+        output_dimensionality=dimension,
+    )
+
+
+def get_vector_client() -> QdrantClient:
+    """Build the Qdrant client named in the settings (TECH-REQUIREMENTS-PHASE-2 section 3, P3).
+
+    QDRANT_URL set      -> that Qdrant Cloud cluster, with QDRANT_API_KEY
+    QDRANT_URL empty    -> the local folder QDRANT_PATH
+    """
+    load_dotenv()
+
+    url = _setting("QDRANT_URL")
+    if url:
+        api_key = _setting("QDRANT_API_KEY")
+        return QdrantClient(url=url, api_key=api_key or None)
+
+    path = _setting("QDRANT_PATH") or "qdrant_data"
+    return QdrantClient(path=path)
+
+
 def _reply_text(reply: Any) -> str:
     """Plain text from a model reply, also when Gemini returns content blocks."""
     content = getattr(reply, "content", reply)
@@ -112,6 +185,15 @@ def _reply_text(reply: Any) -> str:
 
 
 if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "rag":
+        # P3: print the length of one embedding and check Qdrant. No chat model needed.
+        _embeddings = get_embeddings()
+        _vector = get_vector_client()
+        print(len(_embeddings.embed_query("QuickBasket rag check")))
+        _vector.get_collections()
+        print("Qdrant OK")
+        sys.exit(0)
+
     # S5: one real call to the model. The only check that needs the API key.
     _model = get_model()
     _today = store_today()
