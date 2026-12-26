@@ -6,7 +6,7 @@
 
 ## Tests first (red)
 
-- [ ] 1 (K1, K2): write `test_K1a` … `test_K2d` in `tests/test_knowledge.py` (load + split, real help pages, 799/800/801 chars) | Files: tests/test_knowledge.py | Done when: `python -m pytest tests/test_knowledge.py -q` shows these tests failing, and no other test breaks
+- [x] 1 (K1, K2): write `test_K1a` … `test_K2d` in `tests/test_knowledge.py` (load + split, real help pages, 799/800/801 chars) | Files: tests/test_knowledge.py | Done when: `python -m pytest tests/test_knowledge.py -q` shows these tests failing, and no other test breaks
 - [ ] 2 (K3, K4): add `test_K3a`, `test_K3b`, `test_K4a`, `test_K4b` (fake embeddings + in-memory Qdrant) | Files: tests/test_knowledge.py | Done when: they fail (red), suite still collects cleanly
 - [ ] 3 (K5–K8): add `test_K5a` … `test_K8a` (rebuild counts, search order/limit, cutoff at 0.60 vs 0.59, unreachable storage) | Files: tests/test_knowledge.py | Done when: all knowledge tests are red, phase 1 still green
 
