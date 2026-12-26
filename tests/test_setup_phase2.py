@@ -31,6 +31,9 @@ def test_P2_env_example_lists_every_phase2_setting() -> None:
     assert example["DB_PATH"] == "db/quickbasket.db"
     assert example["FRONTEND_ORIGIN"] == "http://localhost:3000"
     assert example["MAX_MESSAGES_PER_10_MIN"] == "20"
+    # The Phase 2 vector store is Pinecone (AGENTS.md 13a).
+    assert example["PINECONE_API_KEY"] == ""
+    assert example["PINECONE_INDEX"] == "quickbasket-help"
     # The Phase 1 settings are still there.
     assert example["STORE_TODAY"] == "2026-12-21"
 
