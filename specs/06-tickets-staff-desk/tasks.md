@@ -24,10 +24,10 @@
 
 ## Try it by hand (no AI)
 
-- [ ] 13 (T4, T6, T8, T9, T11, X3): production run — backend + terminal: C-101 milk refund paid Rs 520; C-103 kettle → high refund ticket, `staff tickets` shows it, `staff approve` pays; "talk to a real person" twice → same number; shock/smoke → urgent; restart backend → tickets and refunds still there | Files: none | Done when: every step of plan §5 behaves as written, `python -m pytest -q` still green
+- [x] 13 (T4, T6, T8, T9, T11, X3): production run — backend + terminal: C-101 milk refund paid Rs 520; C-103 kettle → high refund ticket, `staff tickets` shows it, `staff approve` pays; "talk to a real person" twice → same number; shock/smoke → urgent; restart backend → tickets and refunds still there | Files: none | Done when: every step of plan §5 behaves as written, `python -m pytest -q` still green
 - [x] 15 (T4-b, found by hand in task 13): `test_T4b_one_message_creates_exactly_one_ticket` red, then the `create_ticket` tool hands back the existing hand-over ticket (T7) instead of opening a second one, and its docstring tells the model the backend owns hand-over messages | Files: tests/test_tickets.py, copilot/customer_agent.py, copilot/tickets.py | Done when: T4-b passes, all Feature 5 + Feature 6 tests stay green
 - [x] 16 (T11-c/T12, found by hand in task 13): `test_T11c_staff_cli_writes_ticket_events_to_the_log` red, then `staff_command` takes the CLI's `log_path` so terminal status changes and approvals reach the production log | Files: tests/test_tickets.py, copilot/cli.py | Done when: T11-c passes, the whole suite stays green
 
 ## Last
 
-- [ ] 14: run `python -m pytest -q`, paste the result, set the spec status to Done | Done when: all tests green (Phase 1 and Features 4–5 included), spec/plan/tasks match the code
+- [x] 14: run `python -m pytest -q`, paste the result, set the spec status to Done | Done when: all tests green (Phase 1 and Features 4–5 included), spec/plan/tasks match the code
