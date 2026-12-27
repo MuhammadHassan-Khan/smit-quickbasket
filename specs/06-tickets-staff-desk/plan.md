@@ -62,7 +62,7 @@
 | `build_tools(store, desk, search, customers, model=None, log_path=None)` | internal | the 8 tools; `create_ticket` and `request_refund` call `create_triaged_ticket`; `create_ticket` first hands back the existing hand-over ticket when this message already handed over (T4-b); `request_refund`: ≤1000 paid + `refund_paid` log, >1000 → refund ticket → `{"result": "ticket", "ticket_id", "status", "amount"}`, ineligible → refused | T6, T8, T4-b |
 | `Store(data_dir, today, db_path=None)` | additive kwarg | paid refunds in SQLite when `db_path` given; `None` = exactly Phase 1 behaviour | T1, X3 |
 | `create_app(...)` | unchanged signature | + `detect_handover` before the agent, T9 sentence on any reply with a ticket, `tool_error` ticket on A11, `Store(..., db_path=DB_PATH)` | T4, T9, T12 |
-| `python -m copilot.cli staff …` | `tickets` \| `ticket ID` \| `reply ID "text"` \| `status ID S` \| `approve ID` \| `reject ID "reason"` | printed result, exit codes like the other commands | T11 |
+| `python -m copilot.cli staff …` | `tickets` \| `ticket ID` \| `reply ID "text"` \| `status ID S` \| `approve ID` \| `reject ID "reason"` | printed result, exit codes like the other commands; its desk logs the T12 events to the CLI's `log_path` | T11, T12 |
 
 ## 5. Screens
 The staff desk is the terminal (no web page until the bonus). The by-hand check is the assignment's list:

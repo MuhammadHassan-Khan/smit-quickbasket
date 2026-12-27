@@ -412,6 +412,7 @@ def staff_command(
     write: Callable[[str], None] = print,
     desk: Any | None = None,
     store: Any | None = None,
+    log_path: str | Path | None = None,
 ) -> int:
     """The staff desk from the terminal: list, open, reply, status, approve, reject (T11).
 
@@ -420,6 +421,8 @@ def staff_command(
         write: shows one line to staff (``print`` in the app, a list in tests).
         desk: the ticket desk. None means the ``DB_PATH`` file from the settings.
         store: the store that pays an approved refund. None means the settings.
+        log_path: where the desk's T12 events go. None means no logging (a
+            test that passes its own desk).
 
     Returns:
         0 when the command ran, 1 when the ticket was not found or refused,
@@ -436,7 +439,7 @@ def staff_command(
         return 2
 
     db_path = get_setting("DB_PATH", "db/quickbasket.db")
-    chosen_desk = desk if desk is not None else TicketDesk(db_path)
+    chosen_desk = desk if desk is not None else TicketDesk(db_path, log_path=log_path)
     if store is None:
         from copilot.config import store_today
 
@@ -532,7 +535,7 @@ def main(
         argv: the arguments; None means ``sys.argv[1:]``.
         input_fn: reads one line, passed on to ``chat``.
         write: shows one line, passed on to the log and staff commands.
-        log_path: the log file for ``logs`` and the chat.
+        log_path: the log file for ``logs``, the chat and the staff desk's T12 events.
         model: the chat model for ``chat`` and ``triage`` (tests pass the fake).
         store: the store for ``chat`` and the staff desk's refunds.
         desk: the ticket desk for the staff commands (tests pass one).
@@ -585,7 +588,7 @@ def main(
         return triage_command(args[1], write=write, model=model)
 
     if command == "staff":
-        return staff_command(args[1:], write=write, desk=desk, store=store)
+        return staff_command(args[1:], write=write, desk=desk, store=store, log_path=log_path)
 
     write(f"Unknown command: {command!r}. Use chat, logs, triage, rebuild-index, search or staff.")
     return 2

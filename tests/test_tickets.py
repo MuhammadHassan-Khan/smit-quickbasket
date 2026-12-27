@@ -465,6 +465,43 @@ def test_T11b_staff_commands_run_from_the_terminal(tmp_path: Path) -> None:
     assert cli.main(["staff"], write=write, desk=desk, store=store) == 2
 
 
+def test_T11c_staff_cli_writes_ticket_events_to_the_log(tmp_path: Path, monkeypatch: Any) -> None:
+    """T11-c: a terminal status change and an approval reach the log file (T12 in production)."""
+    from copilot import cli
+
+    db = str(tmp_path / "tickets.db")
+    log = tmp_path / "cli.jsonl"
+    monkeypatch.setenv("DB_PATH", db)
+    monkeypatch.setenv("STORE_TODAY", TODAY)
+
+    desk = _desk(db)
+    status_id = desk.create(customer_id="C-101", reason="not_found", summary="parcel question")["ticket_id"]
+    refund_id = desk.create(
+        customer_id="C-103", reason="refund_review", summary="kettle refund",
+        category="refund", order_id=KETTLE_ORDER,
+        refund={"sku": KETTLE_SKU, "amount": KETTLE_AMOUNT, "refund_reason": "not_working"},
+    )["ticket_id"]
+
+    out: list[str] = []
+    assert cli.main(["staff", "status", status_id, "in_progress"], write=out.append, log_path=log) == 0
+    assert cli.main(["staff", "approve", refund_id], write=out.append, log_path=log) == 0
+
+    lines = [
+        json.loads(line)
+        for line in log.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert any(
+        line["event"] == "ticket_updated" and line["ticket_id"] == status_id
+        for line in lines
+    ), out
+    assert any(line["event"] == "refund_paid" for line in lines), out
+    assert any(
+        line["event"] == "ticket_updated" and line["ticket_id"] == refund_id
+        for line in lines
+    ), out  # the approval resolves the refund ticket
+
+
 # --- T4 and T9: hand-over in the backend -------------------------------------
 def test_T4b_one_message_creates_exactly_one_ticket(tmp_path: Path) -> None:
     """T4-b: the backend's hand-over ticket and the model's own create_ticket call give one number."""
