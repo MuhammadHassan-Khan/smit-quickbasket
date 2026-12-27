@@ -7,7 +7,7 @@
 
 ## Tests first (red)
 
-- [ ] 1 (W8): start `tests/test_web.py` with `test_W8a_the_web_page_has_no_secrets_only_our_backend_and_a_phone_viewport` — reads every file under `web/` for secrets and absolute URLs, then `GET /` through the app built with the `tests/fakes.py` model, then the phone viewport | Files: tests/test_web.py | Done when: it fails red, the other 187 tests still pass
+- [x] 1 (W8): start `tests/test_web.py` with `test_W8a_the_web_page_has_no_secrets_only_our_backend_and_a_phone_viewport` — reads every file under `web/` for secrets and absolute URLs, then `GET /` through the app built with the `tests/fakes.py` model, then the phone viewport | Files: tests/test_web.py | Done when: it fails red, the other 187 tests still pass
 
 ## Then code (green)
 
