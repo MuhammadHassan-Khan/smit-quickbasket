@@ -25,6 +25,7 @@
 ## Try it by hand (no AI)
 
 - [ ] 13 (T4, T6, T8, T9, T11, X3): production run — backend + terminal: C-101 milk refund paid Rs 520; C-103 kettle → high refund ticket, `staff tickets` shows it, `staff approve` pays; "talk to a real person" twice → same number; shock/smoke → urgent; restart backend → tickets and refunds still there | Files: none | Done when: every step of plan §5 behaves as written, `python -m pytest -q` still green
+- [ ] 15 (T4-b, found by hand in task 13): `test_T4b_one_message_creates_exactly_one_ticket` red, then the `create_ticket` tool hands back the existing hand-over ticket (T7) instead of opening a second one, and its docstring tells the model the backend owns hand-over messages | Files: tests/test_tickets.py, copilot/customer_agent.py, copilot/tickets.py | Done when: T4-b passes, all Feature 5 + Feature 6 tests stay green
 
 ## Last
 

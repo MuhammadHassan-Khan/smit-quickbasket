@@ -51,6 +51,7 @@
 | `TicketDesk(db_path=":memory:", log_path=None)` | SQLite path, optional log | the desk; `log_path=None` = no logging (tests) | T1 |
 | `desk.create(customer_id, reason, summary, category="other", priority=None, order_id=None, chat_summary="", refund=None)` | exact contract | `{"ok": True, ticket_id, status, existing}` or `{"ok": False, "error"}`; summary 1–200, chat_summary cut to 500, priority = higher of `REASONS[reason]` and given; T7: same customer + same order (or same reason without an order) still open → note + same number, `existing: True`; logs `ticket_created` | T2, T6, T7, T12 |
 | `desk.get(ticket_id)` | id | every T2 field as a dict, or `None` | T2 |
+| `desk.open_issue(customer_id, reason, order_id=None)` | customer, reason, order | the customer's still-open ticket for that order (or that reason when there is none), else `None`; what `create` and the T4-b guard share | T7, T4-b |
 | `desk.for_customer(customer_id)` | id | only `ticket_id, status, summary, order_id, staff_reply` | T10 |
 | `desk.open_tickets()` | — | not resolved/closed, urgent first then oldest | T11 |
 | `desk.set_status(ticket_id, status)` | id, status | `{"ok": True}` or `{"ok": False, "error"}` per `MOVES`; logs `ticket_updated` | T3, T12 |
@@ -58,7 +59,7 @@
 | `desk.add_note(ticket_id, text)` | id, text | appends to the internal note | T7 |
 | `approve_refund_ticket(desk, store, ticket_id)` | desk, store, id | `store.issue_refund` (every rule again): ok → ticket resolved + `refund_paid` log + `{"ok": True, refund_id, amount}`; not ok → `{"ok": False, error}`, nothing paid, ticket unchanged | T11, R14 |
 | `reject_refund_ticket(desk, ticket_id, reason)` | id, reason | staff reply = reason, status → `resolved` (or error on `closed`) | T11 |
-| `build_tools(store, desk, search, customers, model=None, log_path=None)` | internal | the 8 tools; `create_ticket` and `request_refund` call `create_triaged_ticket`; `request_refund`: ≤1000 paid + `refund_paid` log, >1000 → refund ticket → `{"result": "ticket", "ticket_id", "status", "amount"}`, ineligible → refused | T6, T8 |
+| `build_tools(store, desk, search, customers, model=None, log_path=None)` | internal | the 8 tools; `create_ticket` and `request_refund` call `create_triaged_ticket`; `create_ticket` first hands back the existing hand-over ticket when this message already handed over (T4-b); `request_refund`: ≤1000 paid + `refund_paid` log, >1000 → refund ticket → `{"result": "ticket", "ticket_id", "status", "amount"}`, ineligible → refused | T6, T8, T4-b |
 | `Store(data_dir, today, db_path=None)` | additive kwarg | paid refunds in SQLite when `db_path` given; `None` = exactly Phase 1 behaviour | T1, X3 |
 | `create_app(...)` | unchanged signature | + `detect_handover` before the agent, T9 sentence on any reply with a ticket, `tool_error` ticket on A11, `Store(..., db_path=DB_PATH)` | T4, T9, T12 |
 | `python -m copilot.cli staff …` | `tickets` \| `ticket ID` \| `reply ID "text"` \| `status ID S` \| `approve ID` \| `reject ID "reason"` | printed result, exit codes like the other commands | T11 |

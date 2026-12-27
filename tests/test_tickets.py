@@ -88,7 +88,9 @@ def _tool_answer(
             "Here is the answer.",
         ]
     )
-    agent = build_customer_agent(model, store or _store(), desk or _desk(), _search(), _customers())
+    agent = build_customer_agent(
+        model, store or _store(), desk or _desk(), _search(), _customers(), log_path=None
+    )
     state = agent.invoke(
         {"messages": [("human", f"run {tool}")]},
         config={"configurable": {"thread_id": f"{customer_id}:chat-1"}},
@@ -464,6 +466,40 @@ def test_T11b_staff_commands_run_from_the_terminal(tmp_path: Path) -> None:
 
 
 # --- T4 and T9: hand-over in the backend -------------------------------------
+def test_T4b_one_message_creates_exactly_one_ticket(tmp_path: Path) -> None:
+    """T4-b: the backend's hand-over ticket and the model's own create_ticket call give one number."""
+    from tests.fakes import scripted_tool_call
+
+    model = FakeChatModel(
+        replies=[
+            scripted_tool_call(
+                "create_ticket",
+                summary="Customer threatens legal action over a late reply",
+                reason="asked_for_human",
+            ),
+            "I have passed this to our team.",
+        ]
+    )
+    client, desk, _ = _app(tmp_path, model=model)
+    headers = _login(client, "C-105", "9011")
+
+    answer = client.post(
+        "/api/chat",
+        json={"chat_id": "c1", "message": "I will take this to court if nobody answers"},
+        headers=headers,
+    )
+
+    assert answer.status_code == 200
+    body = answer.json()
+    assert body["ticket"]["ticket_id"] == "T-0001"
+    mine = desk.for_customer("C-105")
+    assert len(mine) == 1, f"one message made {len(mine)} tickets"
+    row = desk.get("T-0001")
+    assert row["reason"] == "legal"
+    assert "legal action" in (row["internal_note"] or "")  # the model's summary became a note
+    assert body["reply"].endswith("Ticket T-0001 (open). Our team replies within 24 hours.")
+
+
 def test_T4a_handover_creates_the_ticket_before_the_answer(tmp_path: Path) -> None:
     """T4-a: person, safety and legal messages each create their ticket with reason and priority, in one chat."""
     model = FakeChatModel(

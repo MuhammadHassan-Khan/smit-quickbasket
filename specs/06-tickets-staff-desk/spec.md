@@ -77,6 +77,7 @@ Every customer problem that needs a human becomes a ticket with the right reason
 - T2-a: Given a new ticket, when it is fetched, then it carries every field of T2 (number `T-0001`, customer, optional order, category, priority, status, reason, summary 1–200, chat summary ≤500, created/updated, staff reply, internal note); a refund ticket also carries SKU and amount.
 - T3-a: Given a ticket in status `open`, when staff set `in_progress` then it is accepted; when they set `closed` directly it is refused with an error; a `closed` ticket refuses every change; an unknown ticket number is refused.
 - T4-a: Given the messages "I want to talk to a real person", "The kettle gave a shock and smoke came out" and "I will take this to court", when the backend receives each one, then a ticket is created **before** the assistant answers with reason/priority `asked_for_human`/normal, `safety`/urgent and `legal`/high.
+- T4-b: Given a hand-over message where the model also calls `create_ticket`, when the answer comes back, then the customer sees exactly **one** ticket — the hand-over's number (T7 gives the same number, the model's summary becomes a note) — never two open tickets for one message.
 - T5-a: Given each phrase of T5 written with capitals or extra spaces (and the word "humanity"), when hand-over detection runs, then every real phrase matches and "humanity" does not.
 - T6-a: Given a triaged ticket whose model suggests priority `low` for a safety message, when the ticket is created, then the kept priority is `urgent` (the higher of T4 and triage), with category and summary from triage.
 - T6-b: Given a model that fails during triage (X4), when a ticket is created, then it exists anyway with the reason's defaults (category `other`, the reason's priority).
@@ -111,4 +112,5 @@ Every customer problem that needs a human becomes a ticket with the right reason
 | Where do the staff commands live? | The terminal, exactly as TECH-REQUIREMENTS section 3 writes them: `python -m copilot.cli staff tickets / ticket T-0001 / reply / status / approve / reject`. |
 
 ## 8. Change log
+- v1.1 (2026-12-27): T4-b added after the by-hand try-it showed one court message opening two tickets (the backend's `legal` hand-over plus the model's own `create_ticket` call with `asked_for_human`). One message must give one ticket number.
 - v1 (2026-12-27): first version, written from CLIENT-BRIEF-PHASE-2.md T1 to T13, X3, X4 and TECH-REQUIREMENTS-PHASE-2.md sections 3, 5 and 6.
