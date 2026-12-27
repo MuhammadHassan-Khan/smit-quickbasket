@@ -5,6 +5,8 @@
     python -m copilot.cli logs --last 20   the last 20 lines, easy to read (L8)
     python -m copilot.cli rebuild-index    rebuild the help index (K5)
     python -m copilot.cli search "question"  search the help center (K6, K7)
+    python -m copilot.cli staff tickets     the open tickets, urgent first (T11)
+    python -m copilot.cli staff ticket T-0001 | reply | status | approve | reject
 
 While the agent works, the chat shows which tools it is using; the reply is
 printed only after the run has finished, because Feature 3 must check the
@@ -404,6 +406,119 @@ def search_command(
     return 0
 
 
+def staff_command(
+    args: list[str],
+    *,
+    write: Callable[[str], None] = print,
+    desk: Any | None = None,
+    store: Any | None = None,
+    log_path: str | Path | None = None,
+) -> int:
+    """The staff desk from the terminal: list, open, reply, status, approve, reject (T11).
+
+    Args:
+        args: the words typed after ``staff``.
+        write: shows one line to staff (``print`` in the app, a list in tests).
+        desk: the ticket desk. None means the ``DB_PATH`` file from the settings.
+        store: the store that pays an approved refund. None means the settings.
+        log_path: where the desk's T12 events go. None means no logging (a
+            test that passes its own desk).
+
+    Returns:
+        0 when the command ran, 1 when the ticket was not found or refused,
+        2 when the arguments were wrong.
+    """
+    from copilot.config import get_setting
+    from copilot.tickets import TicketDesk, approve_refund_ticket, reject_refund_ticket
+
+    if not args:
+        write(
+            "Usage: staff {tickets | ticket T-0001 | reply T-0001 \"text\" | "
+            "status T-0001 <status> | approve T-0001 | reject T-0001 \"reason\"}"
+        )
+        return 2
+
+    db_path = get_setting("DB_PATH", "db/quickbasket.db")
+    chosen_desk = desk if desk is not None else TicketDesk(db_path, log_path=log_path)
+    if store is None:
+        from copilot.config import store_today
+
+        store = Store(data_dir="data", today=store_today() or None, db_path=db_path)
+
+    sub = args[0]
+    if sub == "tickets":
+        tickets = chosen_desk.open_tickets()
+        if not tickets:
+            write("No open tickets.")
+            return 0
+        for ticket in tickets:
+            write(
+                f"{ticket['ticket_id']}  {ticket['priority']:<7}  {ticket['status']:<20}  "
+                f"{ticket['customer_id']}  {ticket['order_id'] or '-'}  {ticket['summary']}"
+            )
+        return 0
+
+    if sub == "ticket":
+        if len(args) < 2:
+            write("staff ticket needs a ticket number, for example staff ticket T-0001")
+            return 2
+        row = chosen_desk.get(args[1])
+        if row is None:
+            write(f"No ticket {args[1]}.")
+            return 1
+        for key, value in row.items():
+            if value not in (None, ""):
+                write(f"{key}: {value}")
+        return 0
+
+    if sub == "reply":
+        if len(args) < 3:
+            write('staff reply needs a number and the text, for example staff reply T-0001 "Your rider is on the way"')
+            return 2
+        result = chosen_desk.reply(args[1], " ".join(args[2:]))
+        if not result.get("ok"):
+            write(result.get("error", "The reply was refused."))
+            return 1
+        write(f"{args[1]} is now waiting_on_customer.")
+        return 0
+
+    if sub == "status":
+        if len(args) < 3:
+            write("staff status needs a number and a status, for example staff status T-0001 resolved")
+            return 2
+        result = chosen_desk.set_status(args[1], args[2])
+        if not result.get("ok"):
+            write(result.get("error", "The status change was refused."))
+            return 1
+        write(f"{args[1]} is now {args[2]}.")
+        return 0
+
+    if sub == "approve":
+        if len(args) < 2:
+            write("staff approve needs a ticket number, for example staff approve T-0001")
+            return 2
+        result = approve_refund_ticket(chosen_desk, store, args[1])
+        if not result.get("ok"):
+            write(result.get("error", "The refund was not paid."))
+            return 1
+        write(f"Refund {result['refund_id']} paid: Rs {result['amount']}. {args[1]} is resolved.")
+        return 0
+
+    if sub == "reject":
+        if len(args) < 3:
+            write('staff reject needs a number and a reason, for example staff reject T-0001 "already refunded"')
+            return 2
+        result = reject_refund_ticket(chosen_desk, args[1], " ".join(args[2:]))
+        if not result.get("ok"):
+            write(result.get("error", "The ticket was not rejected."))
+            return 1
+        write(f"{args[1]} is resolved.")
+        return 0
+
+    write(f"Unknown staff command: {sub!r}. Use tickets, ticket, reply, status, approve or reject.")
+    return 2
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -412,16 +527,18 @@ def main(
     log_path: str | Path = DEFAULT_LOG,
     model: Any | None = None,
     store: Store | None = None,
+    desk: Any | None = None,
 ) -> int:
     """Run one command from the terminal (R27, L8).
 
     Args:
         argv: the arguments; None means ``sys.argv[1:]``.
         input_fn: reads one line, passed on to ``chat``.
-        write: shows one line, passed on to the log commands.
-        log_path: the log file for ``logs`` and the chat.
+        write: shows one line, passed on to the log and staff commands.
+        log_path: the log file for ``logs``, the chat and the staff desk's T12 events.
         model: the chat model for ``chat`` and ``triage`` (tests pass the fake).
-        store: the store for ``chat``.
+        store: the store for ``chat`` and the staff desk's refunds.
+        desk: the ticket desk for the staff commands (tests pass one).
 
     Returns:
         0 when the command ran, 2 when the arguments were wrong.
@@ -430,7 +547,7 @@ def main(
     if not args:
         write(
             "Usage: python -m copilot.cli "
-            "{chat | logs [--last N] | triage \"message\" | rebuild-index | search \"question\"}"
+            "{chat | logs [--last N] | triage \"message\" | rebuild-index | search \"question\" | staff ...}"
         )
         return 2
 
@@ -470,7 +587,10 @@ def main(
             return 2
         return triage_command(args[1], write=write, model=model)
 
-    write(f"Unknown command: {command!r}. Use chat, logs, triage, rebuild-index or search.")
+    if command == "staff":
+        return staff_command(args[1:], write=write, desk=desk, store=store, log_path=log_path)
+
+    write(f"Unknown command: {command!r}. Use chat, logs, triage, rebuild-index, search or staff.")
     return 2
 
 

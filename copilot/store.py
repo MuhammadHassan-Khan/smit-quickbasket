@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -106,9 +107,13 @@ class Store:
         data_dir: folder holding orders.json, products.json and policies.md.
         today: the store's date as text, like "2026-12-21".
             None means store_today() from the settings.
+        db_path: SQLite file that keeps paid refunds across restarts (X3).
+            None keeps them in memory only, exactly like Phase 1.
     """
 
-    def __init__(self, data_dir: str = "data", today: str | None = None) -> None:
+    def __init__(
+        self, data_dir: str = "data", today: str | None = None, db_path: str | Path | None = None
+    ) -> None:
         self.today: str = today if today is not None else store_today()
         self.data_dir: str = data_dir  # so the agent can find policies.md (R25)
         base = Path(data_dir)
@@ -130,6 +135,27 @@ class Store:
         self._refunds: list[dict[str, Any]] = []
         self._ticket_seq = 0
         self._refund_seq = 0
+
+        # X3: with a database file the paid refunds live there, so a restart
+        # still shows them. Without it nothing changes from Phase 1.
+        self._refunds_db: sqlite3.Connection | None = None
+        if db_path is not None:
+            if str(db_path) != ":memory:":
+                Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            self._refunds_db = sqlite3.connect(str(db_path), check_same_thread=False)
+            self._refunds_db.execute(
+                "CREATE TABLE IF NOT EXISTS refunds ("
+                "refund_id TEXT PRIMARY KEY, order_id TEXT NOT NULL, "
+                "sku TEXT NOT NULL, reason TEXT NOT NULL, amount INTEGER NOT NULL)"
+            )
+            rows = self._refunds_db.execute(
+                "SELECT refund_id, order_id, sku, reason, amount FROM refunds ORDER BY refund_id"
+            ).fetchall()
+            for refund_id, order_id, sku, reason, amount in rows:
+                self._refunds.append(
+                    {"refund_id": refund_id, "order_id": order_id, "sku": sku, "reason": reason, "amount": amount}
+                )
+            self._refund_seq = int(rows[-1][0].split("-")[1]) if rows else 0
 
     # --- R2, R3, R4: looking up an order ------------------------------------
     def get_order(self, order_id: str) -> dict[str, Any] | None:
@@ -350,6 +376,12 @@ class Store:
             "amount": check["amount"],
         }
         self._refunds.append(refund)
+        if self._refunds_db is not None:
+            self._refunds_db.execute(
+                "INSERT INTO refunds (refund_id, order_id, sku, reason, amount) VALUES (?,?,?,?,?)",
+                (refund["refund_id"], refund["order_id"], refund["sku"], refund["reason"], refund["amount"]),
+            )
+            self._refunds_db.commit()
         return {"ok": True, "refund_id": refund["refund_id"], "amount": refund["amount"]}
 
     def list_refunds(self) -> list[dict[str, Any]]:

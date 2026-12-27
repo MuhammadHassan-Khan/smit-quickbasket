@@ -22,7 +22,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.memory import InMemorySaver
 
+from copilot.logs import log_event
 from copilot.store import Store, normalize_order_id
+from copilot.tickets import create_triaged_ticket, detect_handover
 
 # A4: exactly these eight tools, in the order of the brief's table.
 CUSTOMER_TOOL_NAMES: list[str] = [
@@ -115,11 +117,32 @@ def _not_found(order_id: str) -> str:
     return f"No order found with ID {order_id}."
 
 
+def _last_customer_text(runtime: ToolRuntime) -> str:
+    """The message the customer sent in this turn, read from the agent state (T4-b).
+
+    The hand-over check runs on the real message, never on a summary, so the
+    tool and the backend's ``detect_handover`` always agree.
+
+    Args:
+        runtime: the tool runtime LangChain passes to every tool.
+
+    Returns:
+        The last human message's text, or "" when there is none.
+    """
+    messages = (runtime.state or {}).get("messages") or []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            return str(message.content or "")
+    return ""
+
+
 def build_tools(
     store: Store,
     desk: Any,
     search: Any,
     customers: dict[str, dict[str, Any]],
+    model: Any | None = None,
+    log_path: str | Path | None = None,
 ) -> list[BaseTool]:
     """The eight tools of A4, wired to one store, desk, search and customers list.
 
@@ -132,6 +155,9 @@ def build_tools(
         desk: the ticket desk (the Feature 6 ``TicketDesk``).
         search: the Feature 4 ``HelpSearch``.
         customers: the dict from :func:`load_customers`.
+        model: the chat model, used only to triage new tickets (T6, X4).
+        log_path: where the refund events are written (T12); None means no
+            logging from the tools (tests).
 
     Returns:
         The eight tools, in the contract's order.
@@ -227,8 +253,8 @@ def build_tools(
         """Ask for a refund on one item line of the customer's own order.
 
         Every refund rule runs again here. Up to Rs 1,000 is paid at once when
-        all rules pass; above that the refund is refused with a message and a
-        ticket should be created for the team.
+        all rules pass; above that nothing is paid and a refund ticket is
+        created for the team to review.
 
         Args:
             order_id: the order in any form.
@@ -247,19 +273,38 @@ def build_tools(
                 {"result": "refused", "message": check.get("message", "This item cannot be refunded.")},
                 ensure_ascii=False,
             )
-        if int(check.get("amount", 0)) > _AUTO_REFUND_LIMIT:
+        amount = int(check.get("amount", 0))
+        if amount > _AUTO_REFUND_LIMIT:
+            # T8: over Rs 1,000 nothing is paid here; a person reviews it.
+            summary = f"Refund of Rs {amount} for {order_id} needs a review"
+            ticket = create_triaged_ticket(
+                desk,
+                model,
+                summary,
+                runtime.context.customer_id,
+                "refund_review",
+                summary=summary,
+                order_id=order_id,
+                refund={"sku": sku, "amount": amount, "refund_reason": reason},
+            )
+            if ticket.get("ok"):
+                return json.dumps(
+                    {
+                        "result": "ticket",
+                        "ticket_id": ticket["ticket_id"],
+                        "status": ticket["status"],
+                        "amount": amount,
+                    },
+                    ensure_ascii=False,
+                )
             return json.dumps(
-                {
-                    "result": "refused",
-                    "message": (
-                        "Refunds over Rs 1,000 are checked by our team first. "
-                        "I will create a ticket for you."
-                    ),
-                },
+                {"result": "refused", "message": ticket.get("error", "The ticket could not be created.")},
                 ensure_ascii=False,
             )
         paid = store.issue_refund(order_id, sku, reason)
         if paid.get("ok"):
+            if log_path:
+                log_event(log_path, "refund_paid", refund_id=paid["refund_id"], amount=paid["amount"])
             return json.dumps(
                 {"result": "paid", "refund_id": paid["refund_id"], "amount": paid["amount"]},
                 ensure_ascii=False,
@@ -278,18 +323,42 @@ def build_tools(
     ) -> str:
         """Hand the problem to the QuickBasket team and get a ticket number back.
 
-        Use it when the help center has no answer, when the customer asks for a
-        person, or when a refund needs a human. Reasons: not_found,
-        asked_for_human, safety, legal.
+        Use it when the help center has no answer or a refund needs a human.
+        Reasons: not_found, asked_for_human, safety, legal. When the customer's
+        message asks for a person, is about safety or threatens legal action,
+        the backend has already created that ticket before you answer: this
+        tool then gives back that same number, never a second ticket.
 
         Args:
             summary: one line, 1 to 200 characters, describing the problem.
             reason: not_found, asked_for_human, safety or legal.
             order_id: the order the ticket is about, if there is one.
         """
-        result = desk.create(
-            customer_id=runtime.context.customer_id,
-            reason=reason,
+        # T4-b: one message never opens two tickets. The backend runs
+        # detect_handover first (T4), so when this message hands over, its
+        # ticket is already on the desk: hand back that number, keep the
+        # model's summary as a note (T7).
+        if order_id is None:
+            detected = detect_handover(_last_customer_text(runtime))
+            found = desk.open_issue(runtime.context.customer_id, detected) if detected else None
+            if found:
+                desk.add_note(found["ticket_id"], summary)
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "ticket_id": found["ticket_id"],
+                        "status": found["status"],
+                        "existing": True,
+                    },
+                    ensure_ascii=False,
+                )
+
+        result = create_triaged_ticket(
+            desk,
+            model,
+            summary,
+            runtime.context.customer_id,
+            reason,
             summary=summary,
             order_id=order_id,
         )
@@ -347,7 +416,7 @@ def build_customer_agent(
     saver = checkpointer if checkpointer is not None else InMemorySaver()
     return create_agent(
         model,
-        tools=build_tools(store, desk, search, customers),
+        tools=build_tools(store, desk, search, customers, model=model, log_path=log_path),
         system_prompt=customer_instructions(),
         context_schema=CustomerContext,
         checkpointer=saver,
