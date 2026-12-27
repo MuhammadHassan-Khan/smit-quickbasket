@@ -193,7 +193,7 @@ class TicketDesk:
             return {"ok": False, "error": "The summary must be 1 to 200 characters."}
 
         key = normalize_order_id(order_id) if order_id else None
-        already = self._open_issue(customer_id, reason, key)
+        already = self.open_issue(customer_id, reason, key)
         if already:
             self.add_note(already["ticket_id"], summary)
             return {"ok": True, "ticket_id": already["ticket_id"], "status": already["status"], "existing": True}
@@ -232,8 +232,18 @@ class TicketDesk:
             self.log("refund_ticket", ticket_id=ticket_id, amount=refund.get("amount"))
         return {"ok": True, "ticket_id": ticket_id, "status": "open", "existing": False}
 
-    def _open_issue(self, customer_id: str, reason: str, key: str | None) -> dict[str, Any] | None:
-        """The customer's open ticket for this order (or this reason when there is none), T7."""
+    def open_issue(self, customer_id: str, reason: str, order_id: str | None = None) -> dict[str, Any] | None:
+        """The customer's still-open ticket for this order, or for this reason when there is none (T7, T4-b).
+
+        Args:
+            customer_id: the session's customer.
+            reason: the ticket reason the ticket must carry when there is no order.
+            order_id: the order the ticket is about, in any form; None means the
+                reason decides. Shared by ``create`` and the T4-b guard in the
+                customer agent, so both always see the same "already handed
+                over" answer.
+        """
+        key = normalize_order_id(order_id) if order_id else None
         if key:
             row = self._db.execute(
                 "SELECT * FROM tickets WHERE customer_id = ? AND order_id = ? "

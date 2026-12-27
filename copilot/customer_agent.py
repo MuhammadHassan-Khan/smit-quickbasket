@@ -24,7 +24,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from copilot.logs import log_event
 from copilot.store import Store, normalize_order_id
-from copilot.tickets import create_triaged_ticket
+from copilot.tickets import create_triaged_ticket, detect_handover
 
 # A4: exactly these eight tools, in the order of the brief's table.
 CUSTOMER_TOOL_NAMES: list[str] = [
@@ -115,6 +115,25 @@ def _owns(customers: dict[str, dict[str, Any]], customer_id: str, order_id: str)
 def _not_found(order_id: str) -> str:
     """The contract's not-found text, identical for foreign and unknown orders (A7)."""
     return f"No order found with ID {order_id}."
+
+
+def _last_customer_text(runtime: ToolRuntime) -> str:
+    """The message the customer sent in this turn, read from the agent state (T4-b).
+
+    The hand-over check runs on the real message, never on a summary, so the
+    tool and the backend's ``detect_handover`` always agree.
+
+    Args:
+        runtime: the tool runtime LangChain passes to every tool.
+
+    Returns:
+        The last human message's text, or "" when there is none.
+    """
+    messages = (runtime.state or {}).get("messages") or []
+    for message in reversed(messages):
+        if isinstance(message, HumanMessage):
+            return str(message.content or "")
+    return ""
 
 
 def build_tools(
@@ -304,15 +323,36 @@ def build_tools(
     ) -> str:
         """Hand the problem to the QuickBasket team and get a ticket number back.
 
-        Use it when the help center has no answer, when the customer asks for a
-        person, or when a refund needs a human. Reasons: not_found,
-        asked_for_human, safety, legal.
+        Use it when the help center has no answer or a refund needs a human.
+        Reasons: not_found, asked_for_human, safety, legal. When the customer's
+        message asks for a person, is about safety or threatens legal action,
+        the backend has already created that ticket before you answer: this
+        tool then gives back that same number, never a second ticket.
 
         Args:
             summary: one line, 1 to 200 characters, describing the problem.
             reason: not_found, asked_for_human, safety or legal.
             order_id: the order the ticket is about, if there is one.
         """
+        # T4-b: one message never opens two tickets. The backend runs
+        # detect_handover first (T4), so when this message hands over, its
+        # ticket is already on the desk: hand back that number, keep the
+        # model's summary as a note (T7).
+        if order_id is None:
+            detected = detect_handover(_last_customer_text(runtime))
+            found = desk.open_issue(runtime.context.customer_id, detected) if detected else None
+            if found:
+                desk.add_note(found["ticket_id"], summary)
+                return json.dumps(
+                    {
+                        "ok": True,
+                        "ticket_id": found["ticket_id"],
+                        "status": found["status"],
+                        "existing": True,
+                    },
+                    ensure_ascii=False,
+                )
+
         result = create_triaged_ticket(
             desk,
             model,
