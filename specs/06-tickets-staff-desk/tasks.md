@@ -1,4 +1,4 @@
-﻿# Tasks: Tickets, handover and staff desk
+# Tasks: Tickets, handover and staff desk
 
 - Plan: specs/06-tickets-staff-desk/plan.md
 
