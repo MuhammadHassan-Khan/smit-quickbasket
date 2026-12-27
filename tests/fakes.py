@@ -44,6 +44,8 @@ def memory_qdrant() -> QdrantClient:
 
 def _make_ai_message(reply: str | dict[str, Any], index: int) -> AIMessage:
     """Turn one scripted reply into an AI message (text, or a tool call)."""
+    if isinstance(reply, AIMessage):
+        return reply
     if isinstance(reply, str):
         return AIMessage(content=reply)
 

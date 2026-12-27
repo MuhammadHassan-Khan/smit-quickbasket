@@ -26,6 +26,12 @@ def _setting(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
+def get_setting(name: str, default: str = "") -> str:
+    """One Phase 2 setting from .env (DB_PATH, FRONTEND_ORIGIN, ...), or default when missing."""
+    load_dotenv()
+    return _setting(name) or default
+
+
 def store_today() -> str:
     """Return the store's date for today as text, like "2026-12-21" (from STORE_TODAY)."""
     load_dotenv()

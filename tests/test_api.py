@@ -253,7 +253,10 @@ def test_A11a_broken_search_gives_an_apology_not_a_crash(tmp_path: Path) -> None
         def search(self, query: str) -> Any:
             raise ConnectionError("storage is down")
 
-    client, _, _ = _app(tmp_path, search=BrokenSearch())
+    model = FakeChatModel(
+        replies=[scripted_tool_call("search_help", query="How much is delivery?"), "thanks"]
+    )
+    client, _, _ = _app(tmp_path, search=BrokenSearch(), model=model)
     headers = _login(client)
 
     answer = client.post(

@@ -102,8 +102,15 @@ def test_A4a_exactly_the_eight_tools() -> None:
 
     assert list(CUSTOMER_TOOL_NAMES) == expected
 
+    from copilot.customer_agent import CustomerContext
+
     model = FakeChatModel(replies=["hi"])
-    build_customer_agent(model, _store(), _desk(), _search(), _customers())
+    agent = build_customer_agent(model, _store(), _desk(), _search(), _customers())
+    agent.invoke(
+        {"messages": [("human", "hi")]},
+        config={"configurable": {"thread_id": "C-101:chat-1"}},
+        context=CustomerContext(customer_id="C-101"),
+    )
 
     assert [tool.name for tool in model.bound_tools] == expected
 
@@ -117,10 +124,18 @@ def test_A5a_reply_names_the_source() -> None:
     assert "From:" in instructions
     assert "search_help" in instructions
 
+    def _name_source(messages: list[Any]) -> str:
+        for message in reversed(messages):
+            if isinstance(message, ToolMessage) and message.name == "search_help":
+                data = json.loads(str(message.content))
+                if data.get("found"):
+                    return "From: " + str(data["results"][0]["source"])
+        return "(no source reached the model)"
+
     model = FakeChatModel(
         replies=[
             scripted_tool_call("search_help", query=DELIVERY_CHUNK),
-            _echo_from_tool("search_help", prefix="From: "),
+            _name_source,
         ]
     )
     agent = build_customer_agent(model, _store(), _desk(), _search(build=True), _customers())
@@ -164,6 +179,24 @@ def test_A5b_not_found_offers_a_ticket_and_never_guesses() -> None:
     assert "could not find" in found["reply"].lower()
     assert "ticket" in found["reply"].lower()
     assert found["sources"] == []
+
+
+def test_A9b_reply_blocks_become_plain_text() -> None:
+    """A9-b: Gemini 3 sends content blocks with a signature; the reply is still plain text."""
+    from langchain_core.messages import AIMessage
+
+    from copilot.customer_agent import build_customer_agent, chat_once
+
+    blocks = [
+        {"type": "text", "text": "The delivery fee is Rs 150.", "extras": {"signature": "sig-abc"}},
+    ]
+    model = FakeChatModel(replies=[AIMessage(content=blocks)])
+    agent = build_customer_agent(model, _store(), _desk(), _search(), _customers())
+
+    found = chat_once(agent, "C-101", "chat-1", "How much is delivery?")
+
+    assert found["reply"] == "The delivery fee is Rs 150."
+    assert "signature" not in found["reply"]
 
 
 # --- A6: memory split by customer and chat ----------------------------------
