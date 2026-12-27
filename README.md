@@ -18,10 +18,16 @@ Write 2 or 3 lines.
 - [ ] Bonus: GitHub test check
 
 ## How to run it
-Write the commands here.
+```bash
+python -m copilot.cli chat
+python -m uvicorn copilot.api:create_app --factory --port 8000
+```
+The first starts the terminal copilot. The second starts the customer backend **and** serves the web chat: open `http://127.0.0.1:8000/` in a browser and log in (for example C-101 with the last 4 digits 4567). Staff work the ticket queue in another terminal with `python -m copilot.cli staff tickets`.
 
 ## How to run the tests
-Write the command here.
+```bash
+python -m pytest -q
+```
 
 ## Guardrails
 Write 3 to 5 lines: which layers protect the copilot.
