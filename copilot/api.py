@@ -29,7 +29,8 @@ from copilot.customer_agent import (
     load_customers,
 )
 from copilot.logs import log_event
-from copilot.tickets import TicketDesk
+from copilot.safety import mask_pii
+from copilot.tickets import TicketDesk, create_triaged_ticket, detect_handover
 
 _APOLOGY = (
     "Sorry, something went wrong on our side just now. Please try again in a moment "
@@ -78,12 +79,13 @@ def create_app(
     """
     if model is None:
         model = config.get_model()
+    db_path = config.get_setting("DB_PATH", "db/quickbasket.db")
     if store is None:
         from copilot.store import Store
 
-        store = Store(data_dir="data", today=config.store_today() or None)
+        store = Store(data_dir="data", today=config.store_today() or None, db_path=db_path)
     if desk is None:
-        desk = TicketDesk(config.get_setting("DB_PATH", "db/quickbasket.db"))
+        desk = TicketDesk(db_path)
     if search is None:
         from copilot.knowledge import HelpSearch
 
@@ -143,9 +145,25 @@ def create_app(
 
     @app.post("/api/chat")
     def chat(body: ChatBody, customer_id: str = Depends(signed_in)) -> dict[str, Any]:
-        """One customer message: reply, sources and ticket (A3, A9, A11)."""
+        """One customer message: reply, sources and ticket (A3, A9, A11, T4, T9)."""
         thread_id = f"{customer_id}:{body.chat_id}"
         log_event(log_path, "message_in", customer_id=customer_id, thread_id=thread_id, text=body.message)
+
+        # T4: a hand-over message gets its ticket before the assistant answers.
+        handover: dict[str, str] | None = None
+        reason = detect_handover(body.message)
+        if reason:
+            created = create_triaged_ticket(
+                desk,
+                model,
+                body.message,
+                customer_id,
+                reason,
+                chat_summary=mask_pii(body.message)[:500],
+            )
+            if created.get("ok"):
+                handover = {"ticket_id": created["ticket_id"], "status": created["status"]}
+
         try:
             answer = chat_once(agent, customer_id, body.chat_id, body.message)
         except Exception as exc:  # A11: a broken tool or search is an apology, not a crash
@@ -158,6 +176,28 @@ def create_app(
                 error=type(exc).__name__,
             )
             answer = {"reply": _APOLOGY, "sources": [], "ticket": None}
+            broken = create_triaged_ticket(
+                desk,
+                model,
+                body.message,
+                customer_id,
+                "tool_error",
+                summary=f"Tool error while answering: {body.message}"[:200],
+            )
+            if broken.get("ok"):
+                answer["ticket"] = {"ticket_id": broken["ticket_id"], "status": broken["status"]}
+
+        if answer.get("ticket") is None and handover:
+            answer["ticket"] = handover
+
+        # T9: the reply gives the ticket number, its status and the promise.
+        ticket = answer.get("ticket")
+        if ticket:
+            answer["reply"] = (
+                f"{answer['reply']}\n\nTicket {ticket['ticket_id']} ({ticket['status']}). "
+                "Our team replies within 24 hours."
+            )
+
         log_event(
             log_path,
             "message_out",

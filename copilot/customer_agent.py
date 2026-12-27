@@ -22,7 +22,9 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.memory import InMemorySaver
 
+from copilot.logs import log_event
 from copilot.store import Store, normalize_order_id
+from copilot.tickets import create_triaged_ticket
 
 # A4: exactly these eight tools, in the order of the brief's table.
 CUSTOMER_TOOL_NAMES: list[str] = [
@@ -120,6 +122,8 @@ def build_tools(
     desk: Any,
     search: Any,
     customers: dict[str, dict[str, Any]],
+    model: Any | None = None,
+    log_path: str | Path | None = None,
 ) -> list[BaseTool]:
     """The eight tools of A4, wired to one store, desk, search and customers list.
 
@@ -132,6 +136,9 @@ def build_tools(
         desk: the ticket desk (the Feature 6 ``TicketDesk``).
         search: the Feature 4 ``HelpSearch``.
         customers: the dict from :func:`load_customers`.
+        model: the chat model, used only to triage new tickets (T6, X4).
+        log_path: where the refund events are written (T12); None means no
+            logging from the tools (tests).
 
     Returns:
         The eight tools, in the contract's order.
@@ -227,8 +234,8 @@ def build_tools(
         """Ask for a refund on one item line of the customer's own order.
 
         Every refund rule runs again here. Up to Rs 1,000 is paid at once when
-        all rules pass; above that the refund is refused with a message and a
-        ticket should be created for the team.
+        all rules pass; above that nothing is paid and a refund ticket is
+        created for the team to review.
 
         Args:
             order_id: the order in any form.
@@ -247,19 +254,38 @@ def build_tools(
                 {"result": "refused", "message": check.get("message", "This item cannot be refunded.")},
                 ensure_ascii=False,
             )
-        if int(check.get("amount", 0)) > _AUTO_REFUND_LIMIT:
+        amount = int(check.get("amount", 0))
+        if amount > _AUTO_REFUND_LIMIT:
+            # T8: over Rs 1,000 nothing is paid here; a person reviews it.
+            summary = f"Refund of Rs {amount} for {order_id} needs a review"
+            ticket = create_triaged_ticket(
+                desk,
+                model,
+                summary,
+                runtime.context.customer_id,
+                "refund_review",
+                summary=summary,
+                order_id=order_id,
+                refund={"sku": sku, "amount": amount, "refund_reason": reason},
+            )
+            if ticket.get("ok"):
+                return json.dumps(
+                    {
+                        "result": "ticket",
+                        "ticket_id": ticket["ticket_id"],
+                        "status": ticket["status"],
+                        "amount": amount,
+                    },
+                    ensure_ascii=False,
+                )
             return json.dumps(
-                {
-                    "result": "refused",
-                    "message": (
-                        "Refunds over Rs 1,000 are checked by our team first. "
-                        "I will create a ticket for you."
-                    ),
-                },
+                {"result": "refused", "message": ticket.get("error", "The ticket could not be created.")},
                 ensure_ascii=False,
             )
         paid = store.issue_refund(order_id, sku, reason)
         if paid.get("ok"):
+            if log_path:
+                log_event(log_path, "refund_paid", refund_id=paid["refund_id"], amount=paid["amount"])
             return json.dumps(
                 {"result": "paid", "refund_id": paid["refund_id"], "amount": paid["amount"]},
                 ensure_ascii=False,
@@ -287,9 +313,12 @@ def build_tools(
             reason: not_found, asked_for_human, safety or legal.
             order_id: the order the ticket is about, if there is one.
         """
-        result = desk.create(
-            customer_id=runtime.context.customer_id,
-            reason=reason,
+        result = create_triaged_ticket(
+            desk,
+            model,
+            summary,
+            runtime.context.customer_id,
+            reason,
             summary=summary,
             order_id=order_id,
         )
@@ -347,7 +376,7 @@ def build_customer_agent(
     saver = checkpointer if checkpointer is not None else InMemorySaver()
     return create_agent(
         model,
-        tools=build_tools(store, desk, search, customers),
+        tools=build_tools(store, desk, search, customers, model=model, log_path=log_path),
         system_prompt=customer_instructions(),
         context_schema=CustomerContext,
         checkpointer=saver,

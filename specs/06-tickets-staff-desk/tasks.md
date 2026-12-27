@@ -1,4 +1,4 @@
-# Tasks: Tickets, handover and staff desk
+﻿# Tasks: Tickets, handover and staff desk
 
 - Plan: specs/06-tickets-staff-desk/plan.md
 
@@ -13,14 +13,14 @@
 
 ## Then code (green)
 
-- [ ] 5 (T3, T4, T5): `REASONS`, `STATUSES`, `MOVES`, `detect_handover` in `copilot/tickets.py` (safety → legal → asked_for_human; T5 phrases, R21/R22 lists) | Files: copilot/tickets.py | Done when: `test_T5a` passes
-- [ ] 6 (T1, T2, T7, T10): `TicketDesk.create` validation (summary 1–200, chat_summary cut to 500, priority = higher of reason and given, `ticket_created` log), `get`, `for_customer`, T7 dedup with `add_note`, optional `log_path` | Files: copilot/tickets.py | Done when: tasks 1's `test_T1a`, `test_T2a`, `test_T7a` and task 4's `test_T10a` pass
-- [ ] 7 (T3, T11): `open_tickets` (urgent first, oldest first), `set_status` (MOVES + `ticket_updated` log), `reply` (→ `waiting_on_customer`, refused on resolved/closed) | Files: copilot/tickets.py | Done when: `test_T3a` and `test_T11a` (list/reply/status part) pass
-- [ ] 8 (T6, T11, T12, X4): `create_triaged_ticket` (triage with X4 fallback, `escalated`/`refund_ticket` logs) + `approve_refund_ticket` (every rule again, `refund_paid` log) + `reject_refund_ticket` | Files: copilot/tickets.py | Done when: `test_T6a`, `test_T6b`, the approve/reject part of `test_T11a` pass
-- [ ] 9 (T1, X3): `Store(..., db_path=None)` — refunds table in SQLite, loaded on start, appended on pay; default unchanged | Files: copilot/store.py | Done when: `test_X3a` passes and all Phase 1 store tests stay green
-- [ ] 10 (T6, T8): `customer_agent.py` — `build_tools` takes model + log_path; `create_ticket` triages; `request_refund`: ≤1000 paid (+ `refund_paid` log), over 1000 → refund ticket → `{"result": "ticket", …}` | Files: copilot/customer_agent.py | Done when: `test_T8a` passes, Feature 5 tests stay green
-- [ ] 11 (T4, T9, T12, T13): `api.py` — `detect_handover` before the agent, T9 sentence on any reply with a ticket, `tool_error` ticket on A11, `Store(..., db_path=DB_PATH)` | Files: copilot/api.py | Done when: `test_T4a`, `test_T9a`, `test_T12a`, `test_T13a` pass and the whole suite is green
-- [ ] 12 (T11): `staff` subcommands in `cli.py` (`tickets`, `ticket`, `reply`, `status`, `approve`, `reject`) | Files: copilot/cli.py | Done when: `test_T11b` passes
+- [x] 5 (T3, T4, T5): `REASONS`, `STATUSES`, `MOVES`, `detect_handover` in `copilot/tickets.py` (safety → legal → asked_for_human; T5 phrases, R21/R22 lists) | Files: copilot/tickets.py | Done when: `test_T5a` passes
+- [x] 6 (T1, T2, T7, T10): `TicketDesk.create` validation (summary 1–200, chat_summary cut to 500, priority = higher of reason and given, `ticket_created` log), `get`, `for_customer`, T7 dedup with `add_note`, optional `log_path` | Files: copilot/tickets.py | Done when: tasks 1's `test_T1a`, `test_T2a`, `test_T7a` and task 4's `test_T10a` pass
+- [x] 7 (T3, T11): `open_tickets` (urgent first, oldest first), `set_status` (MOVES + `ticket_updated` log), `reply` (→ `waiting_on_customer`, refused on resolved/closed) | Files: copilot/tickets.py | Done when: `test_T3a` and `test_T11a` (list/reply/status part) pass
+- [x] 8 (T6, T11, T12, X4): `create_triaged_ticket` (triage with X4 fallback, `escalated`/`refund_ticket` logs) + `approve_refund_ticket` (every rule again, `refund_paid` log) + `reject_refund_ticket` | Files: copilot/tickets.py | Done when: `test_T6a`, `test_T6b`, the approve/reject part of `test_T11a` pass
+- [x] 9 (T1, X3): `Store(..., db_path=None)` — refunds table in SQLite, loaded on start, appended on pay; default unchanged | Files: copilot/store.py | Done when: `test_X3a` passes and all Phase 1 store tests stay green
+- [x] 10 (T6, T8): `customer_agent.py` — `build_tools` takes model + log_path; `create_ticket` triages; `request_refund`: ≤1000 paid (+ `refund_paid` log), over 1000 → refund ticket → `{"result": "ticket", …}` | Files: copilot/customer_agent.py | Done when: `test_T8a` passes, Feature 5 tests stay green
+- [x] 11 (T4, T9, T12, T13): `api.py` — `detect_handover` before the agent, T9 sentence on any reply with a ticket, `tool_error` ticket on A11, `Store(..., db_path=DB_PATH)` | Files: copilot/api.py | Done when: `test_T4a`, `test_T9a`, `test_T12a`, `test_T13a` pass and the whole suite is green
+- [x] 12 (T11): `staff` subcommands in `cli.py` (`tickets`, `ticket`, `reply`, `status`, `approve`, `reject`) | Files: copilot/cli.py | Done when: `test_T11b` passes
 
 ## Try it by hand (no AI)
 
