@@ -11,8 +11,8 @@
 
 ## Then code (green)
 
-- [ ] 2 (W1 to W8): `web/index.html` — login with a clear error (W1), chat with "typing…" and a disabled Send (W2), sources under each answer (W3), ticket number + status badge (W4), My tickets with status and staff reply (W5), "Talk to a person" (W6), "New chat" and "Log out" (W7), relative `/api/...` calls only, session token in `sessionStorage`, phone viewport (W8) | Files: web/index.html | Done when: the file-scan and viewport parts of `test_W8a` pass
-- [ ] 3 (W8, serving): mount `web/` at `/` inside `create_app`, registered after the API routes so `/api/*` and `/docs` keep working; no signature change, no middleware | Files: copilot/api.py | Done when: `test_W8a` passes and the whole suite is green (Feature 6's `test_T13a` included)
+- [x] 2 (W1 to W8): `web/index.html` — login with a clear error (W1), chat with "typing…" and a disabled Send (W2), sources under each answer (W3), ticket number + status badge (W4), My tickets with status and staff reply (W5), "Talk to a person" (W6), "New chat" and "Log out" (W7), relative `/api/...` calls only, session token in `sessionStorage`, phone viewport (W8) | Files: web/index.html | Done when: the file-scan and viewport parts of `test_W8a` pass
+- [x] 3 (W8, serving): mount `web/` at `/` inside `create_app`, registered after the API routes so `/api/*` and `/docs` keep working; no signature change, no middleware | Files: copilot/api.py | Done when: `test_W8a` passes and the whole suite is green (Feature 6's `test_T13a` included)
 - [ ] 4: README "How to run it" gains the web chat: start the backend, open `http://127.0.0.1:8000/` | Files: README.md | Done when: following those steps really opens the login screen
 
 ## Try it in the browser (the assignment's checklist — tick every box)

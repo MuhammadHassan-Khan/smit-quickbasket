@@ -19,6 +19,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from copilot import config
@@ -212,5 +213,10 @@ def create_app(
     def my_tickets(customer_id: str = Depends(signed_in)) -> dict[str, Any]:
         """Only the logged-in customer's own tickets (A8)."""
         return {"tickets": desk.for_customer(customer_id)}
+
+    # W8: the page in web/ is served by this same backend at "/", so the page
+    # and the API are one origin and need no CORS. Registered last so /api/*,
+    # /docs and /openapi.json keep matching first.
+    app.mount("/", StaticFiles(directory=str(Path(__file__).resolve().parent.parent / "web"), html=True), name="web")
 
     return app

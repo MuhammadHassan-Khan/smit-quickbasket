@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>QuickBasket customer chat</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f2f4f7;
+      color: #14202b;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      font-size: 16px;
+    }
+    .wrap { max-width: 720px; margin: 0 auto; padding: 12px; min-height: 100vh; }
+    .bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+    .bar h1, .bar h2 { font-size: 1.05rem; margin: 0; }
+    .bar nav { display: flex; flex-wrap: wrap; gap: 6px; }
+    button {
+      min-height: 40px;
+      padding: 8px 12px;
+      border: 0;
+      border-radius: 8px;
+      background: #1464a5;
+      color: #fff;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    button:disabled { background: #9bb4c7; cursor: default; }
+    button.ghost { background: #e6ebf1; color: #14202b; }
+    #login-view form {
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+    input {
+      min-height: 42px;
+      padding: 8px 10px;
+      border: 1px solid #c4cdd6;
+      border-radius: 8px;
+      font-size: 1rem;
+      width: 100%;
+    }
+    .error { color: #b00020; margin: 0; font-size: 0.95rem; }
+    .messages { display: flex; flex-direction: column; gap: 8px; min-height: 45vh; }
+    .bubble {
+      max-width: 88%;
+      border-radius: 12px;
+      padding: 10px 12px;
+      background: #fff;
+    }
+    .bubble p { margin: 0; white-space: pre-wrap; }
+    .bubble.customer { align-self: flex-end; background: #1464a5; color: #fff; }
+    .sources-label { margin-top: 8px; font-size: 0.8rem; color: #5b6b7a; }
+    .sources { margin: 2px 0 0; padding-left: 18px; font-size: 0.85rem; color: #3d5163; }
+    .ticket {
+      display: inline-block;
+      margin-top: 8px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: #e7f1fb;
+      color: #1464a5;
+      font-size: 0.8rem;
+    }
+    .typing { color: #5b6b7a; font-style: italic; margin: 6px 0; }
+    .composer { display: flex; gap: 8px; margin-top: 10px; }
+    .composer input { flex: 1; }
+    .ticket-row {
+      background: #fff;
+      border-radius: 12px;
+      padding: 12px;
+      margin-bottom: 8px;
+    }
+    .ticket-row h3 { margin: 0 0 4px; font-size: 0.95rem; }
+    .ticket-row p { margin: 4px 0 0; font-size: 0.9rem; }
+    .ticket-row .reply { color: #1464a5; }
+    .empty { color: #5b6b7a; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <section id="login-view">
+      <div class="bar"><h1>QuickBasket customer chat</h1></div>
+      <form id="login-form">
+        <label>Customer ID
+          <input id="customer-id" placeholder="C-101" required>
+        </label>
+        <label>Last 4 digits of your phone
+          <input id="last4" inputmode="numeric" maxlength="4" placeholder="4567" required>
+        </label>
+        <button type="submit">Log in</button>
+        <p id="login-error" class="error" hidden></p>
+      </form>
+    </section>
+
+    <section id="chat-view" hidden>
+      <div class="bar">
+        <h1 id="who">QuickBasket chat</h1>
+        <nav>
+          <button id="btn-tickets" class="ghost" type="button">My tickets</button>
+          <button id="btn-new" class="ghost" type="button">New chat</button>
+          <button id="btn-human" class="ghost" type="button">Talk to a person</button>
+          <button id="btn-logout" class="ghost" type="button">Log out</button>
+        </nav>
+      </div>
+      <div id="messages" class="messages"></div>
+      <p id="typing" class="typing" hidden>typing…</p>
+      <form id="chat-form" class="composer">
+        <input id="message-input" placeholder="Type your message" autocomplete="off">
+        <button id="send" type="submit">Send</button>
+      </form>
+    </section>
+
+    <section id="tickets-view" hidden>
+      <div class="bar">
+        <h2>My tickets</h2>
+        <button id="btn-back" class="ghost" type="button">Back to chat</button>
+      </div>
+      <div id="ticket-list"></div>
+    </section>
+  </div>
+
+  <script>
+    "use strict";
+    // The page keeps only what login gave it: a session token and a name.
+    // Every other question goes to our own backend with that token (W8).
+    var state = {
+      token: sessionStorage.getItem("qb_token") || "",
+      name: sessionStorage.getItem("qb_name") || "",
+      chatId: sessionStorage.getItem("qb_chat_id") || newChatId(),
+      busy: false,
+    };
+
+    function newChatId() {
+      return "web-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+    }
+
+    function byId(id) {
+      return document.getElementById(id);
+    }
+
+    function showView(name) {
+      byId("login-view").hidden = name !== "login";
+      byId("chat-view").hidden = name !== "chat";
+      byId("tickets-view").hidden = name !== "tickets";
+    }
+
+    async function call(path, options) {
+      var opts = options || {};
+      var headers = { "Content-Type": "application/json" };
+      if (state.token) {
+        headers["Authorization"] = "Bearer " + state.token;
+      }
+      var response = await fetch(path, {
+        method: opts.method || "GET",
+        headers: headers,
+        body: opts.body,
+      });
+      var data = {};
+      try {
+        data = await response.json();
+      } catch (err) {
+        data = {};
+      }
+      if (!response.ok) {
+        var failure = new Error(data.detail || "Something went wrong. Please try again.");
+        failure.status = response.status;
+        throw failure;
+      }
+      return data;
+    }
+
+    function addBubble(role, text) {
+      var bubble = document.createElement("div");
+      bubble.className = "bubble " + role;
+      var paragraph = document.createElement("p");
+      paragraph.textContent = text; // replies are data: shown, never HTML
+      bubble.appendChild(paragraph);
+      byId("messages").appendChild(bubble);
+      bubble.scrollIntoView({ block: "end" });
+      return bubble;
+    }
+
+    function startFreshChat() {
+      state.chatId = newChatId();
+      sessionStorage.setItem("qb_chat_id", state.chatId);
+      byId("messages").textContent = "";
+    }
+
+    async function sendMessage(text) {
+      var message = (text || "").trim();
+      if (state.busy || !message) {
+        return;
+      }
+      state.busy = true;
+      byId("send").disabled = true;
+      addBubble("customer", message);
+      byId("typing").hidden = false;
+      try {
+        var data = await call("/api/chat", {
+          method: "POST",
+          body: JSON.stringify({ chat_id: state.chatId, message: message }),
+        });
+        var answer = addBubble("assistant", data.reply || "");
+        if (Array.isArray(data.sources) && data.sources.length) {
+          var label = document.createElement("div");
+          label.className = "sources-label";
+          label.textContent = "Sources:";
+          var list = document.createElement("ul");
+          list.className = "sources";
+          for (var i = 0; i < data.sources.length; i++) {
+            var item = document.createElement("li");
+            item.textContent = data.sources[i];
+            list.appendChild(item);
+          }
+          answer.appendChild(label);
+          answer.appendChild(list);
+        }
+        if (data.ticket && data.ticket.ticket_id) {
+          var badge = document.createElement("span");
+          badge.className = "ticket";
+          badge.textContent = "Ticket " + data.ticket.ticket_id + " (" + data.ticket.status + ")";
+          answer.appendChild(badge);
+        }
+      } catch (failure) {
+        if (failure.status === 401) {
+          backToLogin(); // the session is gone: login again, never someone else's chat
+        } else {
+          addBubble("assistant", "Sorry, something went wrong. Please try again.");
+        }
+      } finally {
+        byId("typing").hidden = true;
+        byId("send").disabled = false;
+        state.busy = false;
+      }
+    }
+
+    function backToLogin() {
+      state.token = "";
+      state.name = "";
+      sessionStorage.removeItem("qb_token");
+      sessionStorage.removeItem("qb_name");
+      byId("message-input").value = "";
+      startFreshChat();
+      showView("login");
+    }
+
+    function enterChat() {
+      byId("who").textContent = state.name
+        ? "QuickBasket chat — " + state.name
+        : "QuickBasket chat";
+      showView("chat");
+      byId("message-input").focus();
+    }
+
+    async function showMyTickets() {
+      showView("tickets");
+      var list = byId("ticket-list");
+      list.textContent = "";
+      try {
+        var data = await call("/api/tickets");
+        var tickets = Array.isArray(data.tickets) ? data.tickets : [];
+        if (!tickets.length) {
+          var empty = document.createElement("p");
+          empty.className = "empty";
+          empty.textContent = "You have no tickets yet.";
+          list.appendChild(empty);
+        }
+        for (var i = 0; i < tickets.length; i++) {
+          var ticket = tickets[i];
+          var row = document.createElement("article");
+          row.className = "ticket-row";
+          var head = document.createElement("h3");
+          head.textContent = ticket.ticket_id + " — " + ticket.status;
+          var summary = document.createElement("p");
+          summary.textContent = ticket.summary || "";
+          row.appendChild(head);
+          row.appendChild(summary);
+          if (ticket.staff_reply) {
+            var reply = document.createElement("p");
+            reply.className = "reply";
+            reply.textContent = "Staff reply: " + ticket.staff_reply;
+            row.appendChild(reply);
+          }
+          list.appendChild(row);
+        }
+      } catch (failure) {
+        var note = document.createElement("p");
+        note.className = "error";
+        note.textContent = failure.message;
+        list.appendChild(note);
+      }
+    }
+
+    byId("login-form").addEventListener("submit", async function (event) {
+      event.preventDefault();
+      var box = byId("login-error");
+      box.hidden = true;
+      try {
+        var data = await call("/api/login", {
+          method: "POST",
+          body: JSON.stringify({
+            customer_id: byId("customer-id").value.trim(),
+            last4: byId("last4").value.trim(),
+          }),
+        });
+        state.token = data.token;
+        state.name = data.name || "";
+        sessionStorage.setItem("qb_token", state.token);
+        sessionStorage.setItem("qb_name", state.name);
+        enterChat();
+      } catch (failure) {
+        box.textContent = failure.message; // W1: one clear message when login fails
+        box.hidden = false;
+      }
+    });
+
+    byId("chat-form").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var input = byId("message-input");
+      var text = input.value;
+      input.value = "";
+      sendMessage(text);
+    });
+
+    byId("btn-human").addEventListener("click", function () {
+      // The backend turns this ordinary message into the hand-over ticket (T4/T5).
+      sendMessage("I want to talk to a person");
+    });
+
+    byId("btn-new").addEventListener("click", function () {
+      startFreshChat();
+      byId("message-input").focus();
+    });
+
+    byId("btn-tickets").addEventListener("click", showMyTickets);
+
+    byId("btn-back").addEventListener("click", function () {
+      showView("chat");
+    });
+
+    byId("btn-logout").addEventListener("click", async function () {
+      try {
+        await call("/api/logout", { method: "POST" });
+      } catch (err) {
+        // the session is cleared here either way
+      }
+      backToLogin();
+    });
+
+    if (state.token) {
+      enterChat();
+    } else {
+      showView("login");
+    }
+  </script>
+</body>
+</html>
