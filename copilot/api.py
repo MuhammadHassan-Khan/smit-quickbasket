@@ -85,7 +85,7 @@ def create_app(
 
         store = Store(data_dir="data", today=config.store_today() or None, db_path=db_path)
     if desk is None:
-        desk = TicketDesk(db_path)
+        desk = TicketDesk(db_path, log_path=log_path)
     if search is None:
         from copilot.knowledge import HelpSearch
 
